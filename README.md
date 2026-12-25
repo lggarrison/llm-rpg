@@ -18,6 +18,8 @@ When changing Mistlock, follow the [documentation workflow](AGENTS.md) so the ex
 
 ## Verification
 
+The [branch ruleset](https://github.com/lggarrison/llm-rpg/rules/30525309) requires pull requests to be up to date with `main` and pass **Test and build** before merging. This applies to administrators too. If you rename the job, update the required check in the ruleset so GitHub can match it to the workflow.
+
 [GitHub Actions](.github/workflows/ci.yml) runs **Test and build** when a pull request opens, reopens or receives a new commit. It uses the Node version in [`.node-version`](.node-version), installs dependencies with `npm ci`, checks types, runs the automated tests, builds the production app and runs the [browser suite](tests/browser.mjs) against it. The job uses an isolated database and simulated game API responses. It needs no project secrets and skips paid live tests. If a browser check fails, look for the `browser-screenshots` artifact on the workflow run. Available screenshots are kept for seven days.
 
 - `npm test` runs the Postgres ownership and retry checks in an isolated database plus streaming and dice tests.
