@@ -57,6 +57,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const drafts = useRef(new Map<string, string>());
   const [busy, setBusy] = useState<"loading" | "sending" | "leaving" | null>("loading");
   const [problem, setProblem] = useState("");
+  const [announcement, setAnnouncement] = useState("");
   const [drawer, setDrawer] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [away, setAway] = useState(false);
@@ -142,6 +143,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const enter = useCallback(
     async (id: string | null, list?: Campaign[]) => {
       setDrawer(false);
+      setAnnouncement("");
       setSettingsError("");
       setBusy("loading");
       setProblem("");
@@ -185,6 +187,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     const turn = pending ? end!.turn_id : crypto.randomUUID();
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
     let game = active;
+    setAnnouncement("");
     setProblem("");
     setSettingsError("");
     setClaiming(true);
@@ -248,11 +251,16 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           ),
         () => setCostVersion((v) => v + 1),
       );
-      if (result === "reload" || pending) setLog(await api<Message[]>(path));
-      else {
+      if (result === "reload" || pending) {
+        const saved = await api<Message[]>(path);
+        setLog(saved);
+        reply = saved.find((m) => m.role === "assistant" && m.turn_id === turn) ?? reply;
+      } else {
         reply = { ...reply, status: "complete" };
         display();
       }
+      if (reply.status === "complete")
+        setAnnouncement("A new reply from the Dungeon Master is ready.");
     } catch (e) {
       handleError(e);
       if (game && e instanceof RequestError && e.status === 409) {
@@ -381,6 +389,9 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         logout={logout}
       />
       <main className={"chat" + (opening ? " welcome" : "")}>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
         <header className="chatbar">
           <Button
             size="icon"

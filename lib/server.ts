@@ -4,14 +4,8 @@ import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Message } from "./types";
 
-export class Problem extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
+import { Problem } from "./request";
+export { body, Problem } from "./request";
 
 export function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -21,22 +15,6 @@ export function failure(e: unknown) {
   return e instanceof Problem
     ? json({ error: e.message }, e.status)
     : json({ error: "Mistlock couldn’t connect. Please try again." }, 503);
-}
-
-export async function body(request: Request) {
-  const origin = request.headers.get("origin");
-  if (
-    !origin ||
-    new URL(origin).host !== request.headers.get("host") ||
-    !request.headers.get("content-type")?.startsWith("application/json")
-  ) {
-    throw new Problem(403, "Request denied.");
-  }
-  if (Number(request.headers.get("content-length")) > 50000)
-    throw new Problem(413, "Message too long.");
-  const value = await request.json().catch(() => null);
-  if (!value || typeof value !== "object") throw new Problem(400, "Invalid request.");
-  return value as Record<string, unknown>;
 }
 
 export async function connection() {

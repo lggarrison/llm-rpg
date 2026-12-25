@@ -132,6 +132,7 @@ export async function narrate(
       );
       let next = false;
       let completed = false;
+      const roundStart = prose.length;
       for await (const event of stream) {
         if (
           event.type === "response.completed" ||
@@ -147,6 +148,14 @@ export async function narrate(
         }
         if (event.type === "response.completed") {
           completed = true;
+          if (
+            event.response.output.some(
+              (item) =>
+                item.type === "message" && item.content.some((part) => part.type === "refusal"),
+            )
+          ) {
+            throw new Error("DM declined the turn");
+          }
           for (const item of event.response.output) {
             if (
               item.type === "message" ||
@@ -173,7 +182,7 @@ export async function narrate(
         }
       }
       if (!completed) throw new Error("Interrupted");
-      if (!next && prose.trim()) return prose;
+      if (!next && prose.slice(roundStart).trim()) return prose;
       if (!next) break;
     } finally {
       record(measure("dm", model, usage));

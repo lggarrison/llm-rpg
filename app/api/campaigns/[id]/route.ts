@@ -56,6 +56,8 @@ export async function DELETE(request: Request, { params }: Context) {
       .eq("id", id)
       .select("id")
       .maybeSingle();
+    if (error?.code === "PT409")
+      throw new Problem(409, "This campaign is still saving. Try deleting it again shortly.");
     if (error) throw error;
     if (!data) throw new Problem(404, "Campaign not found.");
     return json(data);
@@ -118,6 +120,19 @@ export async function POST(request: Request, { params }: Context) {
         const usage: (Usage & { created_at: string })[] = [];
         const record = (item: Usage) =>
           usage.push({ ...item, created_at: new Date().toISOString() });
+        const saveUsage = async () => {
+          if (!usage.length) return;
+          const entries = usage
+            .splice(0)
+            .map((entry) => ({ ...entry, campaign_id: id, turn_id: turn }));
+          // A logging outage must not force another paid generation.
+          try {
+            const { error } = await db.from("ai_usage").insert(entries);
+            if (error) console.warn("Could not record model usage", error.code);
+          } catch {
+            console.warn("Could not record model usage");
+          }
+        };
         const emit = (event: StreamEvent) => {
           if (!abort.signal.aborted && controller.desiredSize !== null)
             controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
@@ -143,11 +158,19 @@ export async function POST(request: Request, { params }: Context) {
             emit,
             signal,
           });
-          await update({ status: "complete", attempt: null, content });
+          await saveUsage();
+          await update({
+            status: "complete",
+            attempt: null,
+            content,
+            title_pending_until:
+              log.length === 1 ? new Date(Date.now() + 120000).toISOString() : null,
+          });
           emit({ type: "done" });
           // Only the attempt that committed the first reply can name the campaign.
           if (log.length === 1) opening = [log[0].content, content];
         } catch (e) {
+          await saveUsage();
           await update({ started_at: new Date(0).toISOString() }).catch(() => {});
           const tooLong = e instanceof Error && "code" in e && e.code === "context_length_exceeded";
           emit({
@@ -160,6 +183,7 @@ export async function POST(request: Request, { params }: Context) {
         try {
           if (opening) {
             const title = await nameCampaign(...opening, record);
+            await saveUsage();
             if (title) {
               const { data, error } = await db
                 .from("campaigns")
@@ -173,17 +197,16 @@ export async function POST(request: Request, { params }: Context) {
           }
         } catch {
           console.warn("Could not save the campaign title");
-        }
-        try {
-          if (usage.length) {
-            const { error } = await db
-              .from("ai_usage")
-              .insert(usage.map((entry) => ({ ...entry, campaign_id: id, turn_id: turn })));
-            if (error) console.warn("Could not record model usage", error.code);
-          }
-        } catch {
-          console.warn("Could not record model usage");
         } finally {
+          if (opening) {
+            const { error } = await db
+              .from("messages")
+              .update({ title_pending_until: null })
+              .eq("campaign_id", id)
+              .eq("turn_id", turn)
+              .eq("role", "assistant");
+            if (error) console.warn("Could not clear title status", error.code);
+          }
           if (!abort.signal.aborted) controller.close();
         }
       },

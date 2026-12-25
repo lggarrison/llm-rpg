@@ -176,6 +176,7 @@ try {
   };
   const button = (name) => page.getByRole("button", { name, exact: true });
   const settings = button("Campaign settings");
+  const announcement = page.getByText("A new reply from the Dungeon Master is ready.");
   const optionsFor = (title) => button("Campaign options for " + title);
   const total = page.getByRole("region", { name: "Campaign spending" }).locator("[aria-live]");
   const radio = (name) => page.getByRole("radio", { name, exact: true });
@@ -210,6 +211,7 @@ try {
   await editor.press("Enter");
   await page.getByText(/she mouths/).waitFor();
   await page.getByRole("heading", { name: "The Saltwatch Wall" }).waitFor();
+  await announcement.waitFor({ state: "attached" });
   assert.equal(games[0].dm_model, "gpt-6.1-terra");
   await snap("conversation");
   assert.equal(costReads, 0);
@@ -257,6 +259,7 @@ try {
   assert.equal(games[0].title, "The Last Watch");
   await button("Send message").click();
   await button("Retry turn").waitFor();
+  assert.equal(await announcement.count(), 0);
   await settings.click();
   await page.getByText(/Partial total/).waitFor();
   await radio("GPT-6.3 Astra").check();
@@ -272,6 +275,7 @@ try {
     .nth(1)
     .waitFor();
   assert.equal(await page.locator("details").count(), 2);
+  await announcement.waitFor({ state: "attached" });
   await button("New campaign").click();
   await button("Tavern intrigue").waitFor();
   await page.setViewportSize({ width: 375, height: 812 });
@@ -324,6 +328,7 @@ try {
   await editor.fill("I wait.");
   await button("Send message").click();
   await page.getByText("A bell rings.").waitFor();
+  assert.equal(await announcement.count(), 0);
   await page.locator(".thread").evaluate((el) => {
     el.scrollTop = 0;
   });
@@ -339,6 +344,7 @@ try {
   costUpdated = true;
   await page.evaluate(() => window.releaseEnding());
   await page.getByText("$0.0312", { exact: true }).waitFor();
+  await announcement.waitFor({ state: "attached" });
   await page.getByText(/recent pace is about 20 turns per hour/).waitFor();
   assert.deepEqual(await page.locator("fieldset small").allTextContents(), [
     "<$0.01/hr",

@@ -66,7 +66,10 @@ export async function readTurn(
   onTitle?: (title: string) => void,
   onUsageSaved?: () => void,
 ) {
-  if (res.headers.get("Content-Type")?.startsWith("application/json")) return "reload";
+  if (res.headers.get("Content-Type")?.startsWith("application/json")) {
+    onUsageSaved?.();
+    return "reload";
+  }
   const events = streamEvents(res);
   for (;;) {
     const { done, value: event } = await events.next();

@@ -88,6 +88,33 @@ test("partial streams never finish the turn", async () => {
     /interrupted/,
   );
 });
+test("pre-roll prose cannot stand in for an empty or refused final answer", async () => {
+  await assert.rejects(
+    narrate(options, dm([text, complete([call])], [complete([])])),
+    /Unfinished/,
+  );
+  const refusal = { type: "message", content: [{ type: "refusal", refusal: "Declined" }] };
+  await assert.rejects(
+    narrate(options, dm([text, complete([call])], [text, complete([refusal])])),
+    /declined/,
+  );
+  assert.equal(
+    await narrate(options, dm([text, complete([call])], [text, complete([])])),
+    text.delta + "\n\n" + text.delta,
+  );
+});
+
+test("retrying an already saved turn refreshes costs without re-streaming it", async () => {
+  let refreshes = 0;
+  const status = await readTurn(
+    Response.json({ saved: true }),
+    () => assert.fail(),
+    undefined,
+    () => refreshes++,
+  );
+  assert.equal(status, "reload");
+  assert.equal(refreshes, 1);
+});
 test("a resumed reply has the original dice and cannot request replacements", async () => {
   const roll = rollDice(JSON.stringify(args), () => 12);
   const client = new OpenAI({

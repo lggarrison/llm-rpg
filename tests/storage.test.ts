@@ -54,6 +54,8 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
       return result.rows[0].state;
     };
     assert.equal(await begin(turn), "ready");
+    const remove = () => db.query("delete from campaigns where id=$1 returning id", [game]);
+    await assert.rejects(remove(), /finishing a turn/);
     assert.equal(await begin(turn), "busy");
     assert.equal(await begin(randomUUID()), "stale");
     await assert.rejects(db.exec("update campaigns set dm_model='not-a-model'"), /invalid input/);
@@ -72,8 +74,9 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
       { role: "assistant", rolls: [{ values: [12] }, { values: [3] }], dm_model: "gpt-5.4-mini" },
     ]);
     await db.exec(
-      "update messages set content='On the parapet',status='complete',attempt=null where status='pending'",
+      "update messages set content='On the parapet',status='complete',attempt=null,title_pending_until=now()+interval '2 minutes' where status='pending'",
     );
+    await assert.rejects(remove(), /finishing a turn/);
     assert.equal(await begin(turn), "complete");
     assert.equal((await cost()).incomplete, true);
     await db.exec(`
@@ -89,6 +92,9 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
     assert.equal(summary.recent[0].task, "title");
     assert.equal(await begin(randomUUID()), "stale");
     assert.equal(await begin(randomUUID(), turn), "ready");
+    await db.exec("update messages set started_at='epoch' where status='pending'");
+    await assert.rejects(remove(), /finishing a turn/);
+    await db.exec("update messages set title_pending_until=null where status='complete'");
     assert.deepEqual(
       (await db.query("select dm_model from messages where status = 'pending'")).rows,
       [{ dm_model: "gpt-6.3-astra" }],
@@ -122,7 +128,6 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
       (await db.query("select title,dm_model from campaigns where id=$1", [game])).rows,
       [{ title: "The Lighthouse", dm_model: "gpt-6.3-astra" }],
     );
-    const remove = () => db.query("delete from campaigns where id=$1 returning id", [game]);
     await db.exec(`set app.uid = '${other}'`);
     assert.equal((await remove()).rows.length, 0);
     assert.equal(await cost(), undefined);

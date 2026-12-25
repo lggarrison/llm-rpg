@@ -14,7 +14,7 @@ A private solo D&D game in a single Next.js application. Create your hero in cha
 
 Open **…** beside a campaign in the sidebar to rename or delete it. A name can have up to 96 characters. Your choice takes precedence if the automatic title is still being generated.
 
-Confirming deletion permanently removes the campaign, its conversation and saved dice. Deleting the current campaign opens the new campaign screen. The project spending log retains the usage records with the campaign ID cleared, so deleting a campaign does not erase past spending. Download the campaign CSV before deleting if you need a personal copy.
+Confirming deletion permanently removes the campaign, its conversation and saved dice. If a turn or its title is still saving, wait briefly and try again. Deleting the current campaign opens the new campaign screen. The project spending log retains the usage records with the campaign ID cleared, so deleting a campaign does not erase past spending. Download the campaign CSV before deleting if you need a personal copy.
 
 ## How a turn works
 
