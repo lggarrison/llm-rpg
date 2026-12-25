@@ -4,7 +4,7 @@ A private solo D&D game in a single Next.js application. Create your hero in cha
 
 ## Local setup
 
-1. Use Node 24 and run `npm ci`. If you use fnm on Windows, run `fnm use 24` in the repo.
+1. Use Node 26 and run `npm ci`. If you use fnm on Windows, run `fnm use 26` in the repo.
 2. Copy `.env.example` to `.env.local` and set the Supabase URL, publishable key and OpenAI key. Keep them on the server.
 3. On a **new** Supabase project, apply the SQL in `supabase/migrations` once in filename order. The development project already has the Mistlock migrations.
 4. In Supabase Auth, disable public signup, anonymous users and other login providers. Add approved, verified accounts manually. Enable email login with a numeric code in the [email template](https://supabase.com/docs/guides/auth/auth-email-passwordless#with-otp) using `{{ .Token }}`. Use [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for anyone outside the Supabase project team.
@@ -31,4 +31,6 @@ For a live playtest, start with a one-line pitch. Play an hour, make a promise m
 
 ## Hosting
 
-Use the Next.js preset on Vercel with Node 24. Set the same environment variables in the target environment before deploying. Never upload `.env.local`. Verify the sign-in code, campaign privacy, dice, streaming and reload on the hosted site.
+Use the Next.js preset on Vercel with Node 26. Keep `engines.node` in [package.json](package.json) on the same major version as [`.node-version`](.node-version). Vercel uses the package range to select the runtime, so an open-ended range can move deployments ahead of CI.
+
+Set the same environment variables in the target environment before deploying. Never upload `.env.local`. Verify the sign-in code, campaign privacy, dice, streaming and reload on the hosted site.
