@@ -1,3 +1,5 @@
+import type { UserResponse } from "@supabase/supabase-js";
+
 export class Problem extends Error {
   constructor(
     public status: number,
@@ -12,6 +14,13 @@ export function checkSignInService(error: { status?: number } | null) {
     throw new Problem(429, "Too many attempts. Please wait a minute and try again.");
   if (error && (!error.status || error.status >= 500))
     throw new Problem(503, "Sign-in is temporarily unavailable. Please try again.");
+}
+
+export function requirePlayer({ data: { user }, error }: UserResponse) {
+  checkSignInService(error);
+  if (!user?.email || !user.email_confirmed_at || user.is_anonymous)
+    throw new Problem(401, "Sign in to continue.");
+  return user;
 }
 
 const maxBytes = 50_000;

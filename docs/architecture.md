@@ -12,6 +12,10 @@ Mistlock runs as one Next.js application. The browser handles the conversation. 
 4. **Stream and save.** The [DM](../lib/dungeon-master.ts) sends the ordered conversation to OpenAI. The server streams newline-delimited JSON to the [client](../lib/client.ts). It saves each roll before showing it and commits the final narration before sending `done`. Writes must match the current attempt so a late response cannot overwrite a retry.
 5. **Return.** The server loads the library and messages from Supabase. It [fetches pages](../lib/pages.ts) by campaign ID or message position so changes to library ordering cannot shift an offset. The library displays the most recently played campaigns first.
 
+### If a session check fails
+
+During play, a missing or expired session sends the player back to sign-in. A connection failure or rate limit keeps the game open so the player can retry without losing an unsent draft. The [session check](../lib/request.ts) distinguishes these cases before the server grants access to campaign data. The [request tests](../tests/request.test.ts) cover the Supabase error responses.
+
 ## Who can read what?
 
 Supabase row-level security restricts signed-in players to their own campaigns and the rows linked to them. The URL alone grants no access.

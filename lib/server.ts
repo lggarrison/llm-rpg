@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Message } from "./types";
 import { allRows } from "./pages";
 
-import { Problem } from "./request";
+import { Problem, requirePlayer } from "./request";
 export { body, Problem } from "./request";
 
 export function json(data: unknown, status = 200) {
@@ -42,13 +42,7 @@ export async function connection() {
 
 export async function authenticated() {
   const db = await connection();
-  const {
-    data: { user },
-    error,
-  } = await db.auth.getUser();
-  if (error && error.status && error.status >= 500) throw error;
-  if (!user?.email || !user.email_confirmed_at || user.is_anonymous)
-    throw new Problem(401, "Sign in to continue.");
+  const user = requirePlayer(await db.auth.getUser());
   return { db, user };
 }
 

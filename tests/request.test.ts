@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { body, checkSignInService } from "../lib/request";
+import {
+  AuthApiError,
+  AuthRetryableFetchError,
+  AuthSessionMissingError,
+} from "@supabase/supabase-js";
+import { body, checkSignInService, requirePlayer } from "../lib/request";
 import { allRows } from "../lib/pages";
 
 test("a verification outage or rate limit is distinct from an invalid code", () => {
@@ -10,6 +15,18 @@ test("a verification outage or rate limit is distinct from an invalid code", () 
   for (const status of [0, undefined, 500, 502])
     assert.throws(() => checkSignInService({ status }), { status: 503 });
 });
+
+for (const [error, status] of [
+  [new AuthRetryableFetchError("Offline", 0), 503],
+  [new AuthRetryableFetchError("Gateway timeout", 504), 503],
+  [new AuthApiError("Too many requests", 429, "over_request_rate_limit"), 429],
+  [new AuthSessionMissingError(), 401],
+  [new AuthApiError("Expired", 401, "bad_jwt"), 401],
+] as const) {
+  test(`session check maps ${error.name} (${error.status}) to ${status}`, () => {
+    assert.throws(() => requirePlayer({ data: { user: null }, error }), { status });
+  });
+}
 
 test("libraries and transcripts include every page even under a lower database cap", async () => {
   const records = Array.from({ length: 1003 }, (_, i) => i);
