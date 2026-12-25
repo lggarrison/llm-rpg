@@ -34,7 +34,7 @@ export async function POST(request: Request) {
     }
     if (action === "verify" && typeof code === "string" && /^\d{6,10}$/.test(code)) {
       const { data, error } = await db.auth.verifyOtp({ type: "email", email, token: code });
-      if (error || !data.user?.email_confirmed_at)
+      if (error || !data.user?.email_confirmed_at || !data.user.email || data.user.is_anonymous)
         throw new Problem(400, "That code is invalid or expired. Try again or request a new code.");
       return json({ email: data.user.email });
     }

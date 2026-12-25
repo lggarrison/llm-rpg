@@ -44,6 +44,7 @@ export default function Home() {
   }, []);
 
   async function submit(action: "request" | "verify") {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -89,6 +90,7 @@ export default function Home() {
               <Input
                 key="code"
                 id="code"
+                readOnly={busy}
                 className="code"
                 autoFocus
                 autoComplete="one-time-code"
@@ -104,6 +106,7 @@ export default function Home() {
               <Input
                 key="email"
                 id="email"
+                readOnly={busy}
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

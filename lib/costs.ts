@@ -66,13 +66,14 @@ export const exampleTurn = turnRates(
 
 export function estimatePlay(
   actions: Timing[],
-  rows: (Tokens & { turn_id: string })[],
+  rows: (Tokens & { turn_id: string; estimated_usd: number | null })[],
 ): PlayEstimate | null {
   // Keep dice follow-ups and retries together. Drop a whole turn if any usage is unknown.
   const incomplete = new Set(
     rows
       .filter(
         (r) =>
+          r.estimated_usd == null ||
           r.input_tokens == null ||
           r.output_tokens == null ||
           r.cached_tokens == null ||

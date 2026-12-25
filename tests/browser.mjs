@@ -21,6 +21,8 @@ try {
   const logs = new Map();
   let failSave = false;
   let costUpdated = false;
+  let costUnavailable = false;
+  const loginReady = Promise.withResolvers();
   let costReads = 0;
   const rolls = [{ count: 1, sides: 20, values: [12], reason: "Athletics" }];
   const answer =
@@ -32,6 +34,7 @@ try {
       data = req.postDataJSON();
     const path = new URL(req.url()).pathname;
     if (path === "/api/session") {
+      if (data?.action === "request") await loginReady.promise;
       if (data?.action === "verify") signedIn = true;
       if (data?.action === "logout") signedIn = false;
       return route.fulfill({ json: { email: signedIn ? email : null } });
@@ -46,6 +49,7 @@ try {
     }
     if (path.endsWith("/cost")) {
       costReads++;
+      if (costUnavailable) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
       const current = games.find((c) => c.id === path.split("/").at(-2));
       assert.ok(current);
       if (current !== games.at(-1)) {
@@ -196,6 +200,8 @@ try {
   await page.goto(base);
   await page.getByLabel("Email address").fill(email);
   await button("Send sign-in code").click();
+  assert.equal(await page.getByLabel("Email address").isEditable(), false);
+  loginReady.resolve();
   await page.getByLabel("Sign-in code", { exact: true }).fill("12345678");
   await button("Sign in").click();
   const editor = page.getByRole("textbox", { name: "Message the Dungeon Master" });
@@ -247,6 +253,12 @@ try {
   await snap("settings-error");
   assert.ok(await radio("GPT-6.1 Terra").isChecked());
   failSave = false;
+  await button("Close settings").click();
+  costUnavailable = true;
+  await settings.click();
+  await page.getByText(/Couldn’t load estimates/).waitFor();
+  assert.deepEqual(await page.locator("fieldset small").allTextContents(), Array(5).fill("—"));
+  costUnavailable = false;
   await button("Close settings").click();
   await editor.fill("What do I see?");
   await optionsFor("The Saltwatch Wall").click();

@@ -24,7 +24,7 @@ async function recentPlay(db: SupabaseClient, id: string, lastRequest: number) {
 
   const calls = await db
     .from("ai_usage")
-    .select("turn_id,input_tokens,output_tokens,cached_tokens,cache_write_tokens", {
+    .select("turn_id,input_tokens,output_tokens,cached_tokens,cache_write_tokens,estimated_usd", {
       count: "exact",
     })
     .eq("campaign_id", id)

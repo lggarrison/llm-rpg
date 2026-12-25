@@ -79,11 +79,13 @@ function SettingsBody({
           >
             {cost === undefined
               ? "Loading estimates…"
-              : pace !== null
-                ? `Your recent pace is about ${Math.round(pace)} turns per hour. Breaks of ${breakMinutes}+ minutes are excluded.`
-                : cost?.play
-                  ? `Estimated cost per turn until we can measure your pace. Breaks of ${breakMinutes}+ minutes are excluded.`
-                  : `Example cost per turn. Play at least ${minSampleTurns} turns to see estimates based on your pace.`}
+              : cost === null
+                ? "Couldn’t load estimates. Reopen settings to try again."
+                : pace !== null
+                  ? `Your recent pace is about ${Math.round(pace)} turns per hour. Breaks of ${breakMinutes}+ minutes are excluded.`
+                  : cost?.play
+                    ? `Estimated cost per turn until we can measure your pace. Breaks of ${breakMinutes}+ minutes are excluded.`
+                    : `Example cost per turn. Play at least ${minSampleTurns} turns to see estimates based on your pace.`}
           </p>
           {(Object.keys(models) as Model[]).map((id) => {
             const { name } = models[id];
@@ -107,7 +109,7 @@ function SettingsBody({
                   id={`price-${id}`}
                   className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums"
                 >
-                  {cost === undefined ? "…" : displayRate(rates[id], pace)}
+                  {cost === undefined ? "…" : cost === null ? "—" : displayRate(rates[id], pace)}
                 </small>
               </label>
             );

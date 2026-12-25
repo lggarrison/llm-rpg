@@ -5,7 +5,7 @@ import { isModel, models } from "../lib/models";
 import { measure, type Usage } from "../lib/usage";
 import { nameCampaign, narrate } from "../lib/dungeon-master";
 import { readTurn } from "../lib/client";
-import { campaignName } from "../lib/types";
+import { campaignName, limitTitle, titleFrom } from "../lib/types";
 import {
   costCSV,
   displayCost,
@@ -21,6 +21,16 @@ test("campaign names accept trimmed, single-line titles up to 96 characters", ()
   assert.equal(campaignName("a".repeat(96))?.length, 96);
   for (const bad of [null, {}, 42, "", "   ", "a\nb", "a".repeat(97)])
     assert.equal(campaignName(bad), null);
+});
+
+test("campaign titles preserve whole Unicode code points at both cutoffs", () => {
+  const pitch = "山".repeat(49) + "🐉" + "城".repeat(50);
+  assert.equal(titleFrom(pitch), "山".repeat(49) + "🐉…");
+  assert.equal(campaignName(titleFrom(pitch)), titleFrom(pitch));
+  assert.equal(limitTitle("🐉".repeat(97)), "🐉".repeat(96));
+  assert.equal(campaignName("🐉".repeat(96)), "🐉".repeat(96));
+  assert.equal(campaignName("🐉".repeat(97)), null);
+  assert.equal(campaignName("a\ud83d"), null);
 });
 
 const usage = {
@@ -109,6 +119,7 @@ test("only the ten most recent completed player actions affect pace, even on ret
 
 test("hourly rates count player turns, including dice calls, and skip incomplete turns", () => {
   const recorded = {
+    estimated_usd: 0.001,
     input_tokens: 1352,
     cached_tokens: 1289,
     cache_write_tokens: 60,
@@ -116,6 +127,13 @@ test("hourly rates count player turns, including dice calls, and skip incomplete
   };
   const rows = ["first", "first", "second", "missing"].map((turn_id) => ({ ...recorded, turn_id }));
   const incomplete = { ...recorded, turn_id: "missing", output_tokens: null };
+  assert.equal(
+    estimatePlay(
+      [action("missing", 0)],
+      [...rows, { ...recorded, turn_id: "missing", estimated_usd: null }],
+    ),
+    null,
+  );
   const actions = [
     action("first", 0),
     action("second", 3),

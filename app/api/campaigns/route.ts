@@ -1,5 +1,5 @@
 import { authenticated, body, failure, json, Problem } from "@/lib/server";
-import { idPattern, maxTitle } from "@/lib/types";
+import { campaignName, idPattern } from "@/lib/types";
 import { defaultModel, isModel } from "@/lib/models";
 
 const columns = "id,title,manual_title,updated_at,dm_model";
@@ -22,12 +22,11 @@ export async function POST(request: Request) {
   try {
     const { id, title, dm_model = defaultModel } = await body(request);
     if (!isModel(dm_model)) throw new Problem(400, "Choose a Dungeon Master model.");
-    if (typeof id !== "string" || !idPattern.test(id) || typeof title !== "string" || !title.trim())
+    const name = campaignName(title);
+    if (typeof id !== "string" || !idPattern.test(id) || !name)
       throw new Problem(400, "Enter a campaign idea.");
     const { db } = await authenticated();
-    const { error } = await db
-      .from("campaigns")
-      .insert({ id, title: title.trim().slice(0, maxTitle), dm_model });
+    const { error } = await db.from("campaigns").insert({ id, title: name, dm_model });
     if (error && error.code !== "23505") throw error;
     const row = await db.from("campaigns").select(columns).eq("id", id).single();
     if (row.error) throw row.error;

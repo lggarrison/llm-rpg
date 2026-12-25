@@ -12,7 +12,7 @@ import {
   SquarePen,
 } from "lucide-react";
 import { api, explain, readTurn, request, RequestError } from "@/lib/client";
-import { idPattern, maxAction, type Campaign, type Message } from "@/lib/types";
+import { idPattern, maxAction, titleFrom, type Campaign, type Message } from "@/lib/types";
 import { defaultModel, type Model } from "@/lib/models";
 import { CampaignSettings } from "./campaign-settings";
 import type { ManageCampaign } from "./campaign-actions";
@@ -38,11 +38,6 @@ const starts = [
     text: "I want a heist full of witty banter. I’m a bard in a crowded tavern, and someone has just paid me to steal my own lute.",
   },
 ];
-
-function titleFrom(text: string) {
-  const first = text.split(/[.!?\n]/)[0].trim() || text;
-  return first.length <= 52 ? first : first.slice(0, 50).replace(/\s+\S*$/, "") + "…";
-}
 
 export default function Game({ email, onExit }: { email: string; onExit: () => void }) {
   const [library, setLibrary] = useState<Campaign[]>([]);

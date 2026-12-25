@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Ellipsis, Pencil, Trash2 } from "lucide-react";
 import { explain } from "@/lib/client";
-import { campaignName, maxTitle, type Campaign } from "@/lib/types";
+import { campaignName, limitTitle, type Campaign } from "@/lib/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -143,10 +143,9 @@ export function CampaignActions({
                   className="mt-4 bg-black/10"
                   aria-label="Campaign name"
                   value={name}
-                  maxLength={maxTitle}
                   required
                   disabled={saving}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setName(limitTitle(e.target.value))}
                 />
               ) : (
                 <p className="mt-2 text-xs leading-relaxed text-muted-foreground">

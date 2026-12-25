@@ -8,10 +8,26 @@ export type Campaign = {
   dm_model: Model;
 };
 export const maxTitle = 96;
+// Match PostgreSQL's character count and never cut an emoji in half.
+export function limitTitle(text: string) {
+  return Array.from(text).slice(0, maxTitle).join("");
+}
+export function titleFrom(text: string) {
+  const first = text.split(/[.!?\n]/)[0].trim() || text.trim();
+  const letters = Array.from(first.replace(/\s+/g, " "));
+  return letters.length <= 52
+    ? letters.join("")
+    : letters
+        .slice(0, 50)
+        .join("")
+        .replace(/\s+\S*$/, "") + "…";
+}
 export function campaignName(value: unknown) {
   if (typeof value !== "string") return null;
   const name = value.trim();
-  return name && name.length <= maxTitle && !/[\x00-\x1F\x7F]/.test(name) ? name : null;
+  return name && Array.from(name).length <= maxTitle && !/[\x00-\x1F\x7F\p{Cs}]/u.test(name)
+    ? name
+    : null;
 }
 export type Roll = { reason: string; count: number; sides: number; values: number[] };
 export type Message = {
