@@ -185,9 +185,8 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   async function send() {
     if (busy || savingModel || (!pending && !draft.trim())) return;
     const action = pending ? log.at(-2)!.content : draft.trim();
-    const turn = pending
-      ? end!.turn_id
-      : (drafts.current.get(draftKey)?.turn ?? crypto.randomUUID());
+    const unconfirmed = drafts.current.get(draftKey)?.turn;
+    const turn = pending ? end!.turn_id : (unconfirmed ?? crypto.randomUUID());
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
     let game = active;
     let accepted = false;
@@ -262,7 +261,9 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           ),
         () => setCostVersion((v) => v + 1),
       );
-      if (result === "reload" || pending) {
+      // An earlier attempt may have saved dice before its response reached us.
+      // The retry uses those dice without streaming new roll events.
+      if (result === "reload" || pending || unconfirmed) {
         const saved = await api<Message[]>(path);
         setLog(saved);
         reply = saved.find((m) => m.role === "assistant" && m.turn_id === turn) ?? reply;

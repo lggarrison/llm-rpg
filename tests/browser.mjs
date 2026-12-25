@@ -157,6 +157,23 @@ try {
         contentType: "application/x-ndjson",
         body: events.map((e) => JSON.stringify(e) + "\n").join(""),
       });
+    if (data.action === "I dodge.") {
+      if (history.at(-1)?.turn_id !== data.turn) {
+        history.push(player, {
+          ...reply,
+          rolls: [{ ...rolls[0], values: [19] }],
+          status: "pending",
+          content: "",
+        });
+        return route.fulfill({ status: 503, json: { error: "Response lost." } });
+      }
+      Object.assign(history.at(-1), { status: "complete", content: "You dodge." });
+      return send([
+        { type: "started", model: reply.dm_model },
+        { type: "text", text: "You dodge." },
+        { type: "done" },
+      ]);
+    }
     if (data.action === "I check the door.") {
       conflict = crypto.randomUUID();
       history.push(
@@ -453,6 +470,12 @@ try {
   await button("Retry turn").click();
   await editor.waitFor();
   assert.equal(await editor.inputValue(), "I check the door.");
+  await editor.fill("I dodge.");
+  await button("Send message").click();
+  await page.getByText("Response lost.", { exact: true }).waitFor();
+  await button("Send message").click();
+  await page.getByText("You dodge.", { exact: true }).waitFor();
+  await page.locator("details.rolls summary").getByText("1d20 · 19", { exact: true }).waitFor();
   await page.reload();
   await button("Open campaigns").click();
   await optionsFor("The Singing Crow").click();

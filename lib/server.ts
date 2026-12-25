@@ -53,12 +53,14 @@ export async function authenticated() {
 }
 
 export async function history(db: SupabaseClient, id: string) {
-  return allRows<Message>((from, to) =>
-    db
+  const rows = await allRows<Message & { position: number }>((after) => {
+    const page = db
       .from("messages")
-      .select("turn_id,role,content,status,rolls,dm_model", { count: "exact" })
+      .select("position,turn_id,role,content,status,rolls,dm_model", { count: "exact" })
       .eq("campaign_id", id)
       .order("position")
-      .range(from, to),
-  );
+      .limit(500);
+    return after ? page.gt("position", after.position) : page;
+  });
+  return rows.map(({ position, ...message }) => message);
 }

@@ -13,16 +13,30 @@ test("a verification outage or rate limit is distinct from an invalid code", () 
 
 test("libraries and transcripts include every page even under a lower database cap", async () => {
   const records = Array.from({ length: 1003 }, (_, i) => i);
-  const rows = await allRows<number>(async (from, to) => ({
-    data: records.slice(from, Math.min(to + 1, from + 73)),
-    count: records.length,
-    error: null,
-  }));
+  const rows = await allRows<number>(async (after) => {
+    const rest = records.filter((n) => after === undefined || n > after);
+    return { data: rest.slice(0, 73), count: rest.length, error: null };
+  });
   assert.deepEqual(rows, records);
   await assert.rejects(
     allRows(async () => ({ data: [], count: 1, error: null })),
     /Inconsistent/,
   );
+});
+
+test("inserts and deletions before the cursor cannot skip or duplicate campaigns", async () => {
+  for (const change of ["insert", "delete"]) {
+    const ids = ["b", "c", "d", "e"];
+    const rows = await allRows<string>(async (after) => {
+      if (after === "c") {
+        if (change === "insert") ids.unshift("a");
+        else ids.shift();
+      }
+      const rest = ids.filter((id) => !after || id > after);
+      return { data: rest.slice(0, 2), count: rest.length, error: null };
+    });
+    assert.deepEqual(rows, ["b", "c", "d", "e"]);
+  }
 });
 
 function upload(chunks: Uint8Array[], length?: string, cancel?: () => void) {

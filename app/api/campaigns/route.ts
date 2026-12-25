@@ -9,9 +9,10 @@ export async function GET() {
   try {
     const { db } = await authenticated();
     // Page by immutable ID so a new turn can't reorder campaigns between pages.
-    const data = await allRows<Campaign>((from, to) =>
-      db.from("campaigns").select(columns, { count: "exact" }).order("id").range(from, to),
-    );
+    const data = await allRows<Campaign>((after) => {
+      const page = db.from("campaigns").select(columns, { count: "exact" }).order("id").limit(500);
+      return after ? page.gt("id", after.id) : page;
+    });
     return json(data.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)));
   } catch (e) {
     return failure(e);
