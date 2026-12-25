@@ -182,7 +182,9 @@ test("rules stay with the selected DM, including full history, and a lost stream
       {
         campaign,
         model: "gpt-6.2-sol",
-        record: (u) => seen.push(u),
+        reserve: async () => (u) => {
+          seen.push(u);
+        },
         saved: [],
         saveRolls: async () => {},
         emit: () => {},
@@ -221,7 +223,15 @@ test("one Luna title from the opening exchange, with fallback on failure or inva
       });
     },
   });
-  const title = () => nameCampaign("I return.", "A bell tolls.", (u) => seen.push(u), client);
+  const title = () =>
+    nameCampaign(
+      "I return.",
+      "A bell tolls.",
+      async () => (u) => {
+        seen.push(u);
+      },
+      client,
+    );
   assert.equal(await title(), "The Silent Bell");
   assert.equal(await title(), undefined);
   assert.equal(await title(), undefined);

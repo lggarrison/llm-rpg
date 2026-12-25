@@ -71,20 +71,26 @@ export async function readTurn(
     return "reload";
   }
   const events = streamEvents(res);
-  for (;;) {
-    const { done, value: event } = await events.next();
-    if (done) break;
-    if (event.type === "done" || event.type === "error") {
-      // The server finishes logging usage after the optional title or a failed reply.
-      void receiveTitle(events, onTitle)
-        .catch(() => {})
-        .finally(onUsageSaved);
-      if (event.type === "error") throw new RequestError(event.message, 502);
-      return "saved";
+  let terminal = false;
+  try {
+    for (;;) {
+      const { done, value: event } = await events.next();
+      if (done) break;
+      if (event.type === "done" || event.type === "error") {
+        terminal = true;
+        // A title request can still add a charge after the first reply.
+        void receiveTitle(events, onTitle)
+          .catch(() => {})
+          .finally(onUsageSaved);
+        if (event.type === "error") throw new RequestError(event.message, 502);
+        return "saved";
+      }
+      receive(event);
     }
-    receive(event);
+    throw new RequestError("The reply was interrupted. Retry to resume.", 502);
+  } finally {
+    if (!terminal) onUsageSaved?.();
   }
-  throw new RequestError("The reply was interrupted. Retry to resume.", 502);
 }
 export const explain = (error: unknown) =>
   error instanceof RequestError ? error.message : "Connection lost. Please try again.";

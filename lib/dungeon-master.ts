@@ -6,7 +6,7 @@ import type {
   ResponseUsage,
 } from "openai/resources/responses/responses";
 import { titleModel, type Model } from "./models";
-import { measure, type Usage } from "./usage";
+import { measure, type ReserveUsage } from "./usage";
 import type { Message, Roll, StreamEvent } from "./types";
 
 const instructions = `You are Mistlock, the Dungeon Master for one person playing Dungeons & Dragons.
@@ -76,7 +76,7 @@ export function rollDice(args: string, draw = (sides: number) => randomInt(1, si
 type Turn = {
   model: Model;
   campaign: string;
-  record: (usage: Usage) => void;
+  reserve: ReserveUsage;
   messages: Message[];
   saved: Roll[];
   saveRolls: (rolls: Roll[]) => Promise<void>;
@@ -85,7 +85,7 @@ type Turn = {
 };
 
 export async function narrate(
-  { model, campaign, record, messages, saved, saveRolls, emit, signal }: Turn,
+  { model, campaign, reserve, messages, saved, saveRolls, emit, signal }: Turn,
   client = new OpenAI({ maxRetries: 0 }),
 ) {
   const input: ResponseInput = [
@@ -113,6 +113,8 @@ export async function narrate(
   let nextParagraph = false;
   // Tool requests and narration belong to the same player turn.
   for (let round = 0; round < 9; round++) {
+    signal.throwIfAborted();
+    const record = await reserve("dm", model);
     let usage: ResponseUsage | undefined;
     try {
       const stream = await client.responses.create(
@@ -185,7 +187,7 @@ export async function narrate(
       if (!next && prose.slice(roundStart).trim()) return prose;
       if (!next) break;
     } finally {
-      record(measure("dm", model, usage));
+      await record(measure("dm", model, usage));
     }
   }
   throw new Error("Unfinished turn");
@@ -194,9 +196,10 @@ export async function narrate(
 export async function nameCampaign(
   opening: string,
   reply: string,
-  record: Turn["record"],
+  reserve: ReserveUsage,
   client = new OpenAI({ maxRetries: 0, timeout: 12000 }),
 ) {
+  const record = await reserve("title", titleModel);
   let usage: ResponseUsage | undefined;
   try {
     const result = await client.responses.create({
@@ -221,6 +224,6 @@ export async function nameCampaign(
   } catch {
     // The first message already supplied a usable title.
   } finally {
-    record(measure("title", titleModel, usage));
+    await record(measure("title", titleModel, usage));
   }
 }

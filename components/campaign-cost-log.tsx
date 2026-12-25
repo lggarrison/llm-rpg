@@ -6,25 +6,30 @@ import { models } from "@/lib/models";
 
 const empty: CampaignCost = { estimated_usd: 0, incomplete: false, request_count: 0, recent: [] };
 
-export function useCampaignCost(campaignId: string | null, version: number) {
+export function useCampaignCost(campaignId: string | null, version: number, interrupted: boolean) {
   const [cost, setCost] = useState<CampaignCost | null | undefined>(campaignId ? undefined : empty);
 
   // Radix mounts this content only while the panel is open.
   useEffect(() => {
     if (!campaignId) return;
     let current = true;
-    api<CampaignCost>("campaigns/" + campaignId + "/cost").then(
-      (data) => {
-        if (current) setCost(data);
-      },
-      () => {
-        if (current) setCost(null);
-      },
-    );
+    // A dropped stream can leave the server finishing the request. Recheck
+    // only while this interrupted campaign's spending panel stays open.
+    const delays = interrupted ? [1500, 5000, 15000, 90000] : [];
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const data = await api<CampaignCost>("campaigns/" + campaignId + "/cost").catch(() => null);
+      if (!current) return;
+      setCost(data);
+      const delay = delays.shift();
+      if (delay) timer = setTimeout(refresh, delay);
+    }
+    void refresh();
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [campaignId, version]);
+  }, [campaignId, version, interrupted]);
   return cost;
 }
 

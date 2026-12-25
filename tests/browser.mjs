@@ -26,6 +26,7 @@ try {
   const answer =
     "**Athletics · 12 + 3 = 15 — success**\n\nYou pull yourself over the parapet. As you reach for Mara, the rope goes slack.\n\nBelow, she’s cut herself free. A moment later you see why. The guard at the foot of the wall has your father’s sword.\n\n*“Go,”* she mouths. *“I know him.”*";
   let stoppedTurn;
+  let conflict;
   await page.route("**/api/**", async (route) => {
     const req = route.request(),
       data = req.postDataJSON();
@@ -144,6 +145,18 @@ try {
         contentType: "application/x-ndjson",
         body: events.map((e) => JSON.stringify(e) + "\n").join(""),
       });
+    if (data.action === "I check the door.") {
+      conflict = crypto.randomUUID();
+      history.push(
+        { ...player, turn_id: conflict, content: "I look up." },
+        { ...reply, turn_id: conflict, status: "pending", content: "" },
+      );
+      return route.fulfill({ status: 409, json: { error: "The campaign changed." } });
+    }
+    if (conflict && data.turn === conflict) {
+      assert.equal(data.action, "I look up.");
+      history.splice(-2);
+    }
     if (calls === 2) {
       stoppedTurn = data.turn;
       history.push(player, { ...reply, status: "pending", content: "" });
@@ -262,6 +275,8 @@ try {
   assert.equal(await announcement.count(), 0);
   await settings.click();
   await page.getByText(/Partial total/).waitFor();
+  const initialReads = costReads;
+  await page.waitForResponse((r) => r.url().endsWith("/cost") && costReads > initialReads);
   await radio("GPT-6.3 Astra").check();
   await page.getByText(/Retries keep/).waitFor();
   await button("Close settings").click();
@@ -409,6 +424,12 @@ try {
   await optionsFor("The Singing Crow").waitFor();
   await button("Close sidebar").click();
   await page.getByRole("heading", { name: "The Singing Crow" }).waitFor();
+  await editor.fill("I check the door.");
+  await button("Send message").click();
+  await page.getByText("I look up.", { exact: true }).waitFor();
+  await button("Retry turn").click();
+  await editor.waitFor();
+  assert.equal(await editor.inputValue(), "I check the door.");
   await page.reload();
   await button("Open campaigns").click();
   await optionsFor("The Singing Crow").click();

@@ -64,7 +64,7 @@ async function main() {
           messages,
           saved: [],
           signal: AbortSignal.timeout(45000),
-          record: (item) => console.log(JSON.stringify(item)),
+          reserve: async () => (item) => console.log(JSON.stringify(item)),
           saveRolls: async (r) => {
             dice = r.length;
           },
@@ -87,7 +87,7 @@ async function main() {
   const options = {
     model,
     campaign: crypto.randomUUID(),
-    record: (usage: Usage) => console.log(usage),
+    reserve: async () => (usage: Usage) => console.log(usage),
   };
   const messages: Message[] = [];
   let persisted: Roll[] = [];
@@ -115,7 +115,7 @@ async function main() {
     console.log(chunks, "chunks", content);
     messages.push({ turn_id, role: "assistant", content, status: "complete", rolls: persisted });
     if (messages.length === 2) {
-      const title = await nameCampaign(action, content, options.record);
+      const title = await nameCampaign(action, content, options.reserve);
       assert.ok(title, "missing title");
       console.log("Title", title);
     }

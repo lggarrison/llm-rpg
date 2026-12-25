@@ -37,3 +37,7 @@ export function measure(task: "dm" | "title", model: Model, usage?: ResponseUsag
   return { task, model, ...tokens, estimated_usd: estimateUSD(model, tokens) };
 }
 export type Usage = ReturnType<typeof measure>;
+export type ReserveUsage = (
+  task: Usage["task"],
+  model: Model,
+) => Promise<(usage: Usage) => void | Promise<void>>;

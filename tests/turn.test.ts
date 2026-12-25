@@ -3,6 +3,8 @@ import { test } from "node:test";
 import OpenAI from "openai";
 import { narrate, rollDice } from "../lib/dungeon-master";
 import { readTurn } from "../lib/client";
+import { usageLog } from "../lib/usage-log";
+import { createClient } from "@supabase/supabase-js";
 import type { Message } from "../lib/types";
 
 const action: Message = {
@@ -15,7 +17,7 @@ const action: Message = {
 const options = {
   model: "gpt-5.4-mini" as const,
   campaign: crypto.randomUUID(),
-  record: () => {},
+  reserve: async () => () => {},
   messages: [action],
   signal: new AbortController().signal,
   saved: [],
@@ -86,6 +88,67 @@ test("partial streams never finish the turn", async () => {
   await assert.rejects(
     readTurn(new Response(JSON.stringify({ type: "text", text: "You" }) + "\n"), () => {}),
     /interrupted/,
+  );
+});
+test("a lost stream requests a cost refresh on EOF and on read errors", async () => {
+  for (const stream of [
+    new Response(""),
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.error(new Error("offline"));
+        },
+      }),
+    ),
+  ]) {
+    let refreshed = 0;
+    await assert.rejects(
+      readTurn(
+        stream,
+        () => assert.fail(),
+        undefined,
+        () => refreshed++,
+      ),
+    );
+    assert.equal(refreshed, 1);
+  }
+});
+
+test("each paid call gets a durable entry and only the cost update is retried", async () => {
+  const calls: string[] = [];
+  let id = 0;
+  const db = createClient("https://example.test", "test", {
+    global: {
+      fetch: async (url, init) => {
+        if (init?.method === "POST") {
+          calls.push("reserve " + ++id);
+          return Response.json({ id });
+        }
+        calls.push("finish " + new URL(String(url)).searchParams.get("id"));
+        if (calls.length === 2) return Response.json({ message: "try again" }, { status: 503 });
+        return Response.json({ id });
+      },
+    },
+  });
+  const reserve = usageLog(db, options.campaign, action.turn_id);
+  const priced = (output: object[]) => ({
+    type: "response.completed",
+    response: { output, usage: { input_tokens: 30, output_tokens: 20 } },
+  });
+  const result = await narrate({ ...options, reserve }, dm([priced([call])], [text, priced([])]));
+  assert.equal(result, text.delta);
+  assert.deepEqual(calls, ["reserve 1", "finish eq.1", "finish eq.1", "reserve 2", "finish eq.2"]);
+  await assert.rejects(
+    narrate(
+      {
+        ...options,
+        reserve: async () => {
+          throw new Error("no log");
+        },
+      },
+      dm(),
+    ),
+    /no log/,
   );
 });
 test("pre-roll prose cannot stand in for an empty or refused final answer", async () => {

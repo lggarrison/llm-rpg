@@ -3,7 +3,7 @@ import { authenticated, body, failure, history, json, Problem } from "@/lib/serv
 import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "@/lib/types";
 import { nameCampaign, narrate } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
-import type { Usage } from "@/lib/usage";
+import { usageLog } from "@/lib/usage-log";
 
 export const maxDuration = 120;
 type Context = { params: Promise<{ id: string }> };
@@ -117,22 +117,7 @@ export async function POST(request: Request, { params }: Context) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        const usage: (Usage & { created_at: string })[] = [];
-        const record = (item: Usage) =>
-          usage.push({ ...item, created_at: new Date().toISOString() });
-        const saveUsage = async () => {
-          if (!usage.length) return;
-          const entries = usage
-            .splice(0)
-            .map((entry) => ({ ...entry, campaign_id: id, turn_id: turn }));
-          // A logging outage must not force another paid generation.
-          try {
-            const { error } = await db.from("ai_usage").insert(entries);
-            if (error) console.warn("Could not record model usage", error.code);
-          } catch {
-            console.warn("Could not record model usage");
-          }
-        };
+        const reserve = usageLog(db, id, turn);
         const emit = (event: StreamEvent) => {
           if (!abort.signal.aborted && controller.desiredSize !== null)
             controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
@@ -151,14 +136,13 @@ export async function POST(request: Request, { params }: Context) {
           const content = await narrate({
             model: pending.dm_model,
             campaign: id,
-            record,
+            reserve,
             messages: log,
             saved: pending.rolls,
             saveRolls: (rolls) => update({ rolls: [...rolls] }),
             emit,
             signal,
           });
-          await saveUsage();
           await update({
             status: "complete",
             attempt: null,
@@ -170,7 +154,6 @@ export async function POST(request: Request, { params }: Context) {
           // Only the attempt that committed the first reply can name the campaign.
           if (log.length === 1) opening = [log[0].content, content];
         } catch (e) {
-          await saveUsage();
           await update({ started_at: new Date(0).toISOString() }).catch(() => {});
           const tooLong = e instanceof Error && "code" in e && e.code === "context_length_exceeded";
           emit({
@@ -182,8 +165,7 @@ export async function POST(request: Request, { params }: Context) {
         }
         try {
           if (opening) {
-            const title = await nameCampaign(...opening, record);
-            await saveUsage();
+            const title = await nameCampaign(...opening, reserve);
             if (title) {
               const { data, error } = await db
                 .from("campaigns")

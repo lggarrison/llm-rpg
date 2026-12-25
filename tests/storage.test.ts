@@ -83,8 +83,18 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
       insert into ai_usage(campaign_id,turn_id,task,model,estimated_usd)
       values ('${game}','${turn}', 'dm','gpt-5.4-mini',0.0012),
              ('${game}','${turn}', 'dm','gpt-5.4-mini',0.0025),
-             ('${game}','${turn}', 'title','gpt-6-luna',0.000025)
+             ('${game}','${turn}', 'title','gpt-6-luna',null)
     `);
+    assert.equal((await cost()).incomplete, true);
+    assert.equal(Number((await cost()).estimated_usd), 0.0037);
+    const finishTitle = () =>
+      db.query("update ai_usage set estimated_usd=0.000025 where task='title' returning id");
+    await db.exec(`set app.uid = '${other}'`);
+    assert.equal((await finishTitle()).rows.length, 0);
+    await db.exec(`set app.uid = '${owner}'`);
+    assert.equal((await finishTitle()).rows.length, 1);
+    assert.equal((await finishTitle()).rows.length, 0);
+    await assert.rejects(db.exec("update ai_usage set task='dm'"), /permission denied/);
     const summary = await cost();
     assert.equal(Number(summary.estimated_usd), 0.003725);
     assert.equal(summary.incomplete, false);
@@ -110,6 +120,7 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
     await db.exec(`insert into ai_usage(campaign_id,turn_id,task,model,estimated_usd)
       select '${game}', '${turn}', 'dm', 'gpt-6.3-astra', 0.01 from generate_series(1,1001)`);
     const many = await cost();
+    assert.equal(many.incomplete, true);
     assert.equal(many.request_count, 1005);
     assert.equal(many.recent.length, 5);
     assert.equal(Number(many.estimated_usd), 10.013725);

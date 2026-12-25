@@ -64,7 +64,7 @@ function SettingsBody({
   error,
   interrupted,
 }: SettingsProps) {
-  const cost = useCampaignCost(campaignId, costVersion);
+  const cost = useCampaignCost(campaignId, costVersion, interrupted);
   const rates = cost?.play?.perTurn ?? exampleTurn;
   const pace = cost?.play?.turnsPerHour ?? null;
   return (

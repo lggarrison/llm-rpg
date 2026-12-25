@@ -229,8 +229,10 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         ...old.filter((c) => c.id === game),
         ...old.filter((c) => c.id !== game),
       ]);
-      drafts.current.delete(draftKey);
-      setDraft("");
+      if (!pending) {
+        drafts.current.delete(draftKey);
+        setDraft("");
+      }
       display();
       const res = await request(path, { turn, previous, action });
       const result = await readTurn(
@@ -266,7 +268,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
       if (game && e instanceof RequestError && e.status === 409) {
         try {
           const latest = await api<Message[]>("campaigns/" + game);
-          if (!latest.some((m) => m.turn_id === turn)) {
+          if (!drafts.current.has(game) && !latest.some((m) => m.turn_id === turn)) {
             drafts.current.set(game, action);
             setDraft(action);
           }
