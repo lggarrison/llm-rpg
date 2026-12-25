@@ -1,0 +1,33 @@
+import type { Model } from "./models";
+
+export type Campaign = {
+  id: string;
+  title: string;
+  manual_title: boolean;
+  updated_at: string;
+  dm_model: Model;
+};
+export const maxTitle = 96;
+export function campaignName(value: unknown) {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name && name.length <= maxTitle && !/[\x00-\x1F\x7F]/.test(name) ? name : null;
+}
+export type Roll = { reason: string; count: number; sides: number; values: number[] };
+export type Message = {
+  turn_id: string;
+  dm_model?: Model | null;
+  role: "user" | "assistant";
+  content: string;
+  rolls: Roll[];
+  status: "pending" | "complete";
+};
+export type StreamEvent =
+  | { type: "started"; model: Model }
+  | { type: "text"; text: string }
+  | { type: "roll"; roll: Roll }
+  | { type: "done" }
+  | { type: "title"; title: string }
+  | { type: "error"; message: string };
+export const maxAction = 8000;
+export const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

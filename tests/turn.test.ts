@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import OpenAI from "openai";
+import { narrate, rollDice } from "../lib/dungeon-master";
+import { readTurn } from "../lib/client";
+import type { Message } from "../lib/types";
+
+const action: Message = {
+  turn_id: crypto.randomUUID(),
+  role: "user",
+  content: "I climb.",
+  status: "complete",
+  rolls: [],
+};
+const options = {
+  model: "gpt-5.4-mini" as const,
+  campaign: crypto.randomUUID(),
+  record: () => {},
+  messages: [action],
+  signal: new AbortController().signal,
+  saved: [],
+  saveRolls: async () => {},
+  emit: () => {},
+};
+const args = { reason: "Climb", sides: 20, count: 1 };
+const complete = (output: object[]) => ({ type: "response.completed", response: { output } });
+const text = { type: "response.output_text.delta", delta: "You climb." };
+const call = {
+  type: "function_call",
+  name: "roll_dice",
+  arguments: JSON.stringify(args),
+  call_id: "call_climb",
+};
+function dm(...responses: object[][]) {
+  return new OpenAI({
+    apiKey: "testing",
+    maxRetries: 0,
+    fetch: async () => {
+      const batch = responses.shift();
+      assert.ok(batch);
+      return new Response(batch.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+}
+test("realistic dice groups and limits", () => {
+  assert.deepEqual(rollDice(JSON.stringify({ ...args, count: 2 }), (s) => s).values, [20, 20]);
+  for (const value of [{ count: 0 }, { sides: 99 }, { count: 1.5 }, { count: 41 }, { reason: "" }])
+    assert.throws(() => rollDice(JSON.stringify({ ...args, ...value })));
+});
+test("dice are committed before display and a narration is streamed", async () => {
+  const events: string[] = [];
+  const result = await narrate(
+    {
+      ...options,
+      saveRolls: async (rolls) => {
+        assert.equal(rolls.length, 1);
+        assert.ok(rolls[0].values[0] >= 1 && rolls[0].values[0] <= 20);
+        events.push("saved");
+      },
+      emit: (event) => events.push(event.type),
+    },
+    dm([complete([call])], [text, complete([])]),
+  );
+  assert.deepEqual(events, ["saved", "roll", "text"]);
+  assert.equal(result, text.delta);
+});
+test("a database write failure never displays an unsaved roll", async () => {
+  await assert.rejects(
+    narrate(
+      {
+        ...options,
+        saveRolls: async () => {
+          throw new Error("write failed");
+        },
+        emit: () => assert.fail(),
+      },
+      dm([complete([call])]),
+    ),
+    /write failed/,
+  );
+});
+test("partial streams never finish the turn", async () => {
+  await assert.rejects(narrate(options, dm([text])), /Interrupted/);
+  await assert.rejects(
+    readTurn(new Response(JSON.stringify({ type: "text", text: "You" }) + "\n"), () => {}),
+    /interrupted/,
+  );
+});
+test("a resumed reply has the original dice and cannot request replacements", async () => {
+  const roll = rollDice(JSON.stringify(args), () => 12);
+  const client = new OpenAI({
+    apiKey: "testing",
+    maxRetries: 0,
+    fetch: async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      assert.equal(payload.tool_choice, "none");
+      assert.deepEqual(JSON.parse(payload.input.at(-1).output), roll);
+      return new Response(
+        [text, complete([])].map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+  assert.equal(
+    await narrate({ ...options, saved: [roll], saveRolls: async () => assert.fail() }, client),
+    text.delta,
+  );
+});
+test("wire format handles split Unicode and separate events", async () => {
+  const bytes = new TextEncoder().encode('{"type":"text","text":"⚔"}\n{"type":"done"}\n');
+  const stream = new ReadableStream({
+    start(c) {
+      for (const b of bytes) c.enqueue(Uint8Array.of(b));
+      c.close();
+    },
+  });
+  const got: string[] = [];
+  assert.equal(
+    await readTurn(new Response(stream), (e) => {
+      if (e.type === "text") got.push(e.text);
+    }),
+    "saved",
+  );
+  assert.deepEqual(got, ["⚔"]);
+});
