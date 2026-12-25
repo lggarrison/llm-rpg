@@ -1,0 +1,41 @@
+{
+  "skills": {
+    "e2e-testing": {
+      "commit": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "computedHash": "c8bbe16fb55d24c727844b0bb970fcd35937c0e466c8f309976ab1fa0faf6bce",
+      "installMode": "copy",
+      "ref": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "skillPath": "skills/e2e-testing/SKILL.md",
+      "source": "lggarrison/agent-skills",
+      "sourceType": "github"
+    },
+    "github": {
+      "commit": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "computedHash": "219756a03cfdd6d8ae93cce7751049ffa5103c37ed04110bf2fbf0d2f2f0e8b6",
+      "installMode": "copy",
+      "ref": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "skillPath": "skills/github/SKILL.md",
+      "source": "lggarrison/agent-skills",
+      "sourceType": "github"
+    },
+    "pr-review": {
+      "commit": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "computedHash": "e430781be4bbc1a260cd8a78fec134b11d87c9c5991395e3cdfe2e627ba5cb10",
+      "installMode": "copy",
+      "ref": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "skillPath": "skills/pr-review/SKILL.md",
+      "source": "lggarrison/agent-skills",
+      "sourceType": "github"
+    },
+    "unit-testing": {
+      "commit": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "computedHash": "a6516bc8467b4cba0c4ddcf1bac07bc44d4c1da218e01d4a4c222ca693476d52",
+      "installMode": "copy",
+      "ref": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "skillPath": "skills/unit-testing/SKILL.md",
+      "source": "lggarrison/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
