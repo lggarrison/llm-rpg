@@ -18,6 +18,8 @@ When changing Mistlock, follow the [documentation workflow](AGENTS.md) so the ex
 
 ## Verification
 
+[GitHub Actions](.github/workflows/ci.yml) runs **Test and build** when a pull request opens, reopens or receives a new commit. It uses the Node version in [`.node-version`](.node-version), installs dependencies with `npm ci`, checks types, runs the automated tests, builds the production app and runs the [browser suite](tests/browser.mjs) against it. The job uses an isolated database and simulated game API responses. It needs no project secrets and skips paid live tests. If a browser check fails, look for the `browser-screenshots` artifact on the workflow run. Available screenshots are kept for seven days.
+
 - `npm test` runs the Postgres ownership and retry checks in an isolated database plus streaming and dice tests.
 - `npm run typecheck` and `npm run build` check the Next.js app.
 - For a local browser test install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH`. Run `npm run start -- --hostname 127.0.0.1 --port 3219` after a build, then `npm run test:browser` in another shell. Browser API responses are simulated. Screenshots go to `.test-output`.

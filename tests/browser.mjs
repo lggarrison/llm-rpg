@@ -1,4 +1,4 @@
-// Local UI test. Only the browser's requests to the game API are stubbed.
+// Only the browser's requests to the game API are stubbed.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -9,8 +9,9 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
 });
 const base = process.env.TEST_URL || "http://127.0.0.1:3219";
+let page;
 try {
-  const page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
+  page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -496,6 +497,11 @@ try {
   console.log(
     "Passed sign-in, model choices, campaign costs, live refresh, cost log, failed save, automatic title, interruption, reload, retry, mid-turn switch, independent campaigns, rename, cancel, delete, mobile navigation and sign-out",
   );
+} catch (error) {
+  await page
+    ?.screenshot({ path: ".test-output/failure.png", timeout: 5000 })
+    .catch((cause) => console.warn("Could not capture the failing page.", cause));
+  throw error;
 } finally {
   await browser.close();
 }
