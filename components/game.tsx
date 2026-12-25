@@ -49,7 +49,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const [settingsError, setSettingsError] = useState("");
   const [costVersion, setCostVersion] = useState(0);
   const [claiming, setClaiming] = useState(false);
-  const drafts = useRef(new Map<string, string>());
+  const drafts = useRef(new Map<string, { text: string; turn?: string }>());
   const [busy, setBusy] = useState<"loading" | "sending" | "leaving" | null>("loading");
   const [problem, setProblem] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -135,6 +135,12 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     el.style.height = Math.min(el.scrollHeight, 180) + "px";
   }, [draft, busy]);
 
+  const restoreDraft = useCallback((key: string, messages: Message[]) => {
+    const saved = drafts.current.get(key);
+    if (saved?.turn && messages.some((m) => m.turn_id === saved.turn)) drafts.current.delete(key);
+    setDraft(drafts.current.get(key)?.text ?? "");
+  }, []);
+
   const enter = useCallback(
     async (id: string | null, list?: Campaign[]) => {
       setDrawer(false);
@@ -152,7 +158,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         newCampaign.current = null;
         history.replaceState(null, "", current ? "#" + current : location.pathname);
         setLog(messages);
-        setDraft(drafts.current.get(current || "new") || "");
+        restoreDraft(current || "new", messages);
         bottom();
       } catch (e) {
         if (e instanceof RequestError && e.status === 401) {
@@ -165,7 +171,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         setBusy(null);
       }
     },
-    [onExit],
+    [onExit, restoreDraft],
   );
 
   function load() {
@@ -179,9 +185,12 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   async function send() {
     if (busy || savingModel || (!pending && !draft.trim())) return;
     const action = pending ? log.at(-2)!.content : draft.trim();
-    const turn = pending ? end!.turn_id : crypto.randomUUID();
+    const turn = pending
+      ? end!.turn_id
+      : (drafts.current.get(draftKey)?.turn ?? crypto.randomUUID());
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
     let game = active;
+    let accepted = false;
     setAnnouncement("");
     setProblem("");
     setSettingsError("");
@@ -226,10 +235,15 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
       ]);
       if (!pending) {
         drafts.current.delete(draftKey);
+        // Keep the submission and its id until the server accepts it. A
+        // connection loss can hide a successful reservation from this tab.
+        drafts.current.set(campaignId, { text: draft, turn });
         setDraft("");
       }
       display();
       const res = await request(path, { turn, previous, action });
+      accepted = true;
+      if (drafts.current.get(campaignId)?.turn === turn) drafts.current.delete(campaignId);
       const result = await readTurn(
         res,
         (event) => {
@@ -260,16 +274,17 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         setAnnouncement("A new reply from the Dungeon Master is ready.");
     } catch (e) {
       handleError(e);
+      if (game && !accepted && !pending) {
+        setLog(log);
+        restoreDraft(game, log);
+      }
       if (game && e instanceof RequestError && e.status === 409) {
         try {
           const latest = await api<Message[]>("campaigns/" + game);
-          if (!drafts.current.has(game) && !latest.some((m) => m.turn_id === turn)) {
-            drafts.current.set(game, action);
-            setDraft(action);
-          }
+          restoreDraft(game, latest);
           setLog(latest);
         } catch {
-          /* Keep the pending turn for another retry. */
+          /* Keep the current draft or pending turn for another retry. */
         }
       }
     } finally {
@@ -293,7 +308,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   }
   function edit(s: string) {
     setDraft(s);
-    drafts.current.set(draftKey, s);
+    drafts.current.set(draftKey, { text: s });
   }
 
   const composer = (

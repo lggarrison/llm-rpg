@@ -29,6 +29,7 @@ try {
     "**Athletics · 12 + 3 = 15 — success**\n\nYou pull yourself over the parapet. As you reach for Mara, the rope goes slack.\n\nBelow, she’s cut herself free. A moment later you see why. The guard at the foot of the wall has your father’s sword.\n\n*“Go,”* she mouths. *“I know him.”*";
   let stoppedTurn;
   let conflict;
+  let unconfirmed;
   await page.route("**/api/**", async (route) => {
     const req = route.request(),
       data = req.postDataJSON();
@@ -128,6 +129,13 @@ try {
     }
     const history = logs.get(game);
     if (!data) return route.fulfill({ json: history });
+    if (data.action === "I check the door.") {
+      if (!unconfirmed) {
+        unconfirmed = data.turn;
+        return route.fulfill({ status: 503, json: { error: "Not connected." } });
+      }
+      assert.equal(data.turn, unconfirmed);
+    }
     calls++;
     const player = {
       role: "user",
@@ -437,6 +445,9 @@ try {
   await button("Close sidebar").click();
   await page.getByRole("heading", { name: "The Singing Crow" }).waitFor();
   await editor.fill("I check the door.");
+  await button("Send message").click();
+  await page.getByText("Not connected.", { exact: true }).waitFor();
+  assert.equal(await editor.inputValue(), "I check the door.");
   await button("Send message").click();
   await page.getByText("I look up.", { exact: true }).waitFor();
   await button("Retry turn").click();

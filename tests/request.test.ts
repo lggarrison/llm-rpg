@@ -1,6 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { body } from "../lib/request";
+import { body, checkSignInService } from "../lib/request";
+import { allRows } from "../lib/pages";
+
+test("a verification outage or rate limit is distinct from an invalid code", () => {
+  assert.doesNotThrow(() => checkSignInService(null));
+  assert.doesNotThrow(() => checkSignInService({ status: 403 }));
+  assert.throws(() => checkSignInService({ status: 429 }), { status: 429 });
+  for (const status of [0, undefined, 500, 502])
+    assert.throws(() => checkSignInService({ status }), { status: 503 });
+});
+
+test("libraries and transcripts include every page even under a lower database cap", async () => {
+  const records = Array.from({ length: 1003 }, (_, i) => i);
+  const rows = await allRows<number>(async (from, to) => ({
+    data: records.slice(from, Math.min(to + 1, from + 73)),
+    count: records.length,
+    error: null,
+  }));
+  assert.deepEqual(rows, records);
+  await assert.rejects(
+    allRows(async () => ({ data: [], count: 1, error: null })),
+    /Inconsistent/,
+  );
+});
 
 function upload(chunks: Uint8Array[], length?: string, cancel?: () => void) {
   const headers = new Headers({

@@ -1,4 +1,5 @@
 import { authenticated, body, connection, failure, json, Problem } from "@/lib/server";
+import { checkSignInService } from "@/lib/request";
 
 export async function GET() {
   try {
@@ -26,14 +27,13 @@ export async function POST(request: Request) {
         email,
         options: { shouldCreateUser: false },
       });
-      if (error?.status === 429)
-        throw new Problem(429, "Please wait a minute before requesting another code.");
-      if (error && (!error.status || error.status >= 500)) throw error;
+      checkSignInService(error);
       // An unknown email gets the same reply as an invited one.
       return json({ ok: true });
     }
     if (action === "verify" && typeof code === "string" && /^\d{6,10}$/.test(code)) {
       const { data, error } = await db.auth.verifyOtp({ type: "email", email, token: code });
+      checkSignInService(error);
       if (error || !data.user?.email_confirmed_at || !data.user.email || data.user.is_anonymous)
         throw new Problem(400, "That code is invalid or expired. Try again or request a new code.");
       return json({ email: data.user.email });

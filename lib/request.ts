@@ -7,6 +7,13 @@ export class Problem extends Error {
   }
 }
 
+export function checkSignInService(error: { status?: number } | null) {
+  if (error?.status === 429)
+    throw new Problem(429, "Too many attempts. Please wait a minute and try again.");
+  if (error && (!error.status || error.status >= 500))
+    throw new Problem(503, "Sign-in is temporarily unavailable. Please try again.");
+}
+
 const maxBytes = 50_000;
 
 export async function body(request: Request) {

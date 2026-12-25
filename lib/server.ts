@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Message } from "./types";
+import { allRows } from "./pages";
 
 import { Problem } from "./request";
 export { body, Problem } from "./request";
@@ -52,16 +53,12 @@ export async function authenticated() {
 }
 
 export async function history(db: SupabaseClient, id: string) {
-  const all: Message[] = [];
-  for (;;) {
-    const { data, error } = await db
+  return allRows<Message>((from, to) =>
+    db
       .from("messages")
-      .select("turn_id,role,content,status,rolls,dm_model")
+      .select("turn_id,role,content,status,rolls,dm_model", { count: "exact" })
       .eq("campaign_id", id)
       .order("position")
-      .range(all.length, all.length + 499);
-    if (error) throw error;
-    all.push(...(data as Message[]));
-    if (data.length < 500) return all;
-  }
+      .range(from, to),
+  );
 }

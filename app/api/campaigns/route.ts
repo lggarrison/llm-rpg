@@ -1,5 +1,6 @@
 import { authenticated, body, failure, json, Problem } from "@/lib/server";
-import { campaignName, idPattern } from "@/lib/types";
+import { campaignName, idPattern, type Campaign } from "@/lib/types";
+import { allRows } from "@/lib/pages";
 import { defaultModel, isModel } from "@/lib/models";
 
 const columns = "id,title,manual_title,updated_at,dm_model";
@@ -7,12 +8,11 @@ const columns = "id,title,manual_title,updated_at,dm_model";
 export async function GET() {
   try {
     const { db } = await authenticated();
-    const { data, error } = await db
-      .from("campaigns")
-      .select(columns)
-      .order("updated_at", { ascending: false });
-    if (error) throw error;
-    return json(data);
+    // Page by immutable ID so a new turn can't reorder campaigns between pages.
+    const data = await allRows<Campaign>((from, to) =>
+      db.from("campaigns").select(columns, { count: "exact" }).order("id").range(from, to),
+    );
+    return json(data.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)));
   } catch (e) {
     return failure(e);
   }
