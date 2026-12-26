@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { authenticated, body, failure, history, json, Problem } from "@/lib/server";
 import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "@/lib/types";
-import { nameCampaign, narrate, ReplyLimit } from "@/lib/dungeon-master";
+import { nameCampaign, narrate, ReplyChanged, ReplyLimit } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
 import { usageLog } from "@/lib/usage-log";
 import { validRevision, type Mode } from "@/lib/rules";
@@ -67,6 +67,16 @@ export async function DELETE(request: Request, { params }: Context) {
   }
 }
 
+function interruptionMessage(error: unknown) {
+  if (error instanceof ReplyChanged)
+    return "The saved reply changed. Check the latest text before continuing.";
+  if (error instanceof ReplyLimit)
+    return "The reply reached its length limit. No further text was saved.";
+  if (error instanceof Error && "code" in error && error.code === "context_length_exceeded")
+    return "This campaign is too long for the DM’s current memory. Your history is safe.";
+  return "The reply was interrupted. Your saved rolls are unchanged.";
+}
+
 export async function POST(request: Request, { params }: Context) {
   try {
     const { id } = await params;
@@ -77,10 +87,15 @@ export async function POST(request: Request, { params }: Context) {
       rules_revision,
       decision = null,
       shorter = false,
+      continueFrom = 0,
     } = await body(request);
     if (
       !validRevision(rules_revision) ||
       typeof shorter !== "boolean" ||
+      typeof continueFrom !== "number" ||
+      !Number.isSafeInteger(continueFrom) ||
+      continueFrom < 0 ||
+      (shorter && continueFrom > 0) ||
       (decision !== null && decision !== "switch" && decision !== "keep") ||
       !idPattern.test(id) ||
       typeof turn !== "string" ||
@@ -95,9 +110,9 @@ export async function POST(request: Request, { params }: Context) {
     const { db } = await authenticated();
     if (!process.env.OPENAI_API_KEY)
       throw new Problem(503, "The Dungeon Master needs an OpenAI connection.");
-    // A short retry may only claim an existing turn. The RPC handles a
+    // A short retry or continuation may only claim an existing turn. The RPC handles a
     // concurrent completion without starting another model request.
-    if (shorter) {
+    if (shorter || continueFrom > 0) {
       const { data, error } = await db
         .from("messages")
         .select("turn_id")
@@ -187,6 +202,7 @@ export async function POST(request: Request, { params }: Context) {
             messages: log,
             saved: pending.rolls,
             partial: pending.content,
+            continueFrom,
             shorter,
             rules: pending.ruleset
               ? {
@@ -243,16 +259,7 @@ export async function POST(request: Request, { params }: Context) {
           if (paused) emit({ type: "paused" });
           else {
             await update(release).catch(() => {});
-            const tooLong =
-              e instanceof Error && "code" in e && e.code === "context_length_exceeded";
-            emit({
-              type: "error",
-              message: tooLong
-                ? "This campaign is too long for the DM’s current memory. Your history is safe."
-                : e instanceof ReplyLimit
-                  ? "The reply reached its length limit. No further text was saved."
-                  : "The reply was interrupted. Your saved rolls are unchanged.",
-            });
+            emit({ type: "error", message: interruptionMessage(e) });
           }
         }
         try {

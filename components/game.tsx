@@ -25,6 +25,8 @@ import { Sidebar } from "./sidebar";
 import { StoryMessage } from "./story";
 import { Crest } from "./mark";
 
+const replyReady = "A new reply from the Dungeon Master is ready.";
+
 const starts = [
   {
     title: "Coastal mystery",
@@ -325,6 +327,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         rules_revision: revision,
         decision,
         ...(pending && intent === "shorter" && { shorter: true }),
+        ...(paused && { continueFrom: end.content.length }),
       });
       if (drafts.current.get(campaignId)?.turn === turn) drafts.current.delete(campaignId);
       const result = await readTurn(
@@ -367,8 +370,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         reply = { ...reply, status: "complete" };
         display();
       }
-      if (reply.status === "complete")
-        setAnnouncement("A new reply from the Dungeon Master is ready.");
+      if (reply.status === "complete") setAnnouncement(replyReady);
     } catch (e) {
       handleError(e);
       if (game && !(e instanceof RequestError && e.status === 401)) {
@@ -380,8 +382,10 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             saved.some(
               (m) => m.turn_id === turn && m.role === "assistant" && m.status === "complete",
             )
-          )
+          ) {
             setProblem("");
+            setAnnouncement(replyReady);
+          }
         } catch (refreshError) {
           setLog(log);
           setLoadFailed(true);

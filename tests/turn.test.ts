@@ -217,6 +217,7 @@ test("a length-limited answer pauses with its text and usage until the player co
     {
       ...turn,
       partial: text.delta,
+      continueFrom: text.delta.length,
       emit: (event) => {
         if (event.type === "text") streamed.push(event.text);
       },
@@ -237,6 +238,22 @@ test("a length-limited answer pauses with its text and usage until the player co
   assert.equal(result, text.delta + rest);
   assert.equal(streamed.join(""), result);
 });
+
+for (const [button, intent] of [
+  ["Retry turn", {}],
+  ["Retry with a shorter reply", { shorter: true }],
+  ["Continue reply from an older pause", { continueFrom: text.delta.length }],
+] as const) {
+  test(`${button} cannot start a paid call after another tab saves more text`, async () => {
+    const turn = {
+      ...options,
+      ...intent,
+      partial: text.delta + " The door opens.",
+      reserve: async () => assert.fail("Stale requests must not reserve a model call"),
+    };
+    await assert.rejects(narrate(turn, dm([text, complete([])])), { name: "ReplyChanged" });
+  });
+}
 
 test("only final narration confirmed by the length limit event can be resumed", async () => {
   const refusal = { type: "message", content: [{ type: "refusal", refusal: "Declined" }] };
@@ -277,7 +294,12 @@ test("a cutoff cannot skip a required roll or publish an unfinished edit", async
 });
 
 test("continuing a paused reply cannot roll or edit rules again", async () => {
-  const turn = { ...options, partial: text.delta, saveRolls: async () => assert.fail() };
+  const turn = {
+    ...options,
+    partial: text.delta,
+    continueFrom: text.delta.length,
+    saveRolls: async () => assert.fail(),
+  };
   for (const tool of [call, edit("player", action.content)]) {
     await assert.rejects(narrate(turn, dm([complete([tool])])), /Tools unavailable/);
   }
@@ -285,7 +307,8 @@ test("continuing a paused reply cannot roll or edit rules again", async () => {
 });
 
 test("a second length limit keeps the earlier text too", async () => {
-  const turn = { ...options, partial: "You find a ladder. " };
+  const partial = "You find a ladder. ";
+  const turn = { ...options, partial, continueFrom: partial.length };
   await assert.rejects(narrate(turn, dm([text, limited])), (error) => {
     assert.ok(error instanceof ReplyLimit);
     assert.equal(error.content, turn.partial + text.delta);

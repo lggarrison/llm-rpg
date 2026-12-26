@@ -57,7 +57,9 @@ The [game](../components/game.tsx) checks the saved turn after an interruption. 
 - **Continue reply** picks up from saved narration. The [turn route](../app/api/campaigns/%5Bid%5D/route.ts) saves partial text only when the model confirms a length cutoff and the final narration matches the stream. Continuing appends to the same reply and cannot roll again or change rules. If it stops again, you can continue from the last successful save.
 - **Retry turn** asks for another answer when there is no saved narration. **Retry with a shorter reply** asks for the essentials in about 60 words or fewer for this attempt only. Both work on older interrupted turns, even when the cause is unknown.
 
-Unsaved text can disappear after a disconnect. If the answer already finished, the game loads it. If the server is unreachable, choose **Reconnect** to check again. The [browser test](../tests/browser.mjs) simulates a failed continuation and a lost response after a successful save.
+If another tab has already saved more narration, the game loads the latest text for you to read before you continue. Clicking an outdated retry or continuation button costs nothing. The [turn tests](../tests/turn.test.ts) check that the [DM](../lib/dungeon-master.ts) skips the model call in that case.
+
+Unsaved text can disappear after a disconnect. If the answer already finished, the [game](../components/game.tsx) loads it and sends the usual reply notification to screen readers. If the server is unreachable, choose **Reconnect** to check again. The [browser test](../tests/browser.mjs) checks the notification after a delayed response confirms the save.
 
 ## Recover an interrupted roll
 

@@ -145,6 +145,10 @@ export class ReplyLimit extends Error {
   }
 }
 
+export class ReplyChanged extends Error {
+  name = "ReplyChanged";
+}
+
 type Turn = {
   model: Model;
   campaign: string;
@@ -152,6 +156,7 @@ type Turn = {
   messages: Message[];
   saved: Roll[];
   partial?: string;
+  continueFrom?: number;
   shorter?: boolean;
   draw?: (sides: number) => number;
   rules?: TurnRules | null;
@@ -169,6 +174,7 @@ export async function narrate(
     messages,
     saved,
     partial = "",
+    continueFrom = 0,
     shorter = false,
     draw,
     saveRolls,
@@ -179,6 +185,9 @@ export async function narrate(
   }: Turn,
   client = new OpenAI({ maxRetries: 0 }),
 ) {
+  // Pending narration only grows. Check the claimed turn against the pause
+  // the player actually saw, before reserving a call or streaming any text.
+  if (partial.length !== continueFrom || (shorter && partial)) throw new ReplyChanged();
   const legacy = rules === null;
   const story = rules?.mode === "story";
   if (story && saved.length) throw new Error("Dice unavailable");
@@ -193,7 +202,7 @@ export async function narrate(
   let rejectedEdit = false;
   let rollRequired = false;
   const rolls = [...saved];
-  if (shorter && !partial)
+  if (shorter)
     input.push({
       role: "developer",
       content:
