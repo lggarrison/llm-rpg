@@ -1003,3 +1003,40 @@ test("an NPC handoff has a hard stop even if the DM keeps yielding", async () =>
   );
   assert.equal(reply.split("\n\n").length, 3);
 });
+
+test("an outstanding reaction in a separate paragraph takes precedence over NPC initiative", async () => {
+  const delta = "Use a reaction?\n\nRaider 1 acts next.";
+  const memory = { data: "{}", actors: ["Raider 1"], lookup: async () => assert.fail() };
+  assert.equal(
+    await narrate({ ...options, memory }, dm([{ ...text, delta }, complete([])])),
+    delta,
+  );
+});
+test("conditional dice access still waits for the player to supply the modifier", async () => {
+  for (const delta of [
+    "I can't use the dice roller until you give me your attack modifier. What is it?",
+    "The dice roller is unavailable without a target.",
+  ]) {
+    assert.equal(
+      await narrate(
+        { ...options, messages: [{ ...action, content: "Attack." }] },
+        dm([{ ...text, delta }, complete([])]),
+      ),
+      delta,
+    );
+  }
+});
+
+test("an enemy at zero HP never causes a named player turn to be skipped", async () => {
+  const delta = "Raider 1 drops to 0/12 HP. Fern acts next.";
+  const memory = {
+    data: "{}",
+    actors: ["Raider 1"],
+    hero: "Fern",
+    lookup: async () => assert.fail(),
+  };
+  assert.equal(
+    await narrate({ ...options, memory }, dm([{ ...text, delta }, complete([])])),
+    delta,
+  );
+});

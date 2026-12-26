@@ -29,10 +29,11 @@ import {
 } from "@/lib/journal";
 import type { RuleSettings } from "@/lib/rules";
 import { Button } from "./ui/button";
+import { combatants, type Combatants } from "@/lib/combat";
 
 type Props = {
   game: string;
-  onActors: (game: string, names: string[]) => void;
+  onActors: (game: string, names: Combatants) => void;
   completed?: string;
   pending: boolean;
   costChanged: () => void;
@@ -65,13 +66,7 @@ export function CampaignJournal({
   const path = "campaigns/" + game + "/journal";
   const [book, setBook] = useState<Book>();
   useEffect(() => {
-    if (book)
-      onActors(
-        game,
-        book.world.entries
-          .filter((e) => e.kind === "person" || e.kind === "monster")
-          .map((e) => e.name),
-      );
+    if (book) onActors(game, combatants(book.world.entries));
   }, [book, game, onActors]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ entry: Entry; revision: number }>();
@@ -642,8 +637,9 @@ function EntryEditor({
           {nextCheck !== undefined && (
             <div className="space-y-2 text-sm">
               <p>
-                To repair a rejected transfer, enter both holders’ counts after the handoff, then
-                save and retry the check.
+                To repair a rejected transfer, enter the counts after the handoff for both holders.
+                If the recipient is new and missing here, enter the sender’s count. Save and retry
+                the check.
               </p>
               {nextCheck !== latest && (
                 <label className="flex gap-2">

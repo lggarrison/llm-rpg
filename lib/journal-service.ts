@@ -1,4 +1,5 @@
 import "server-only";
+import { combatants } from "./combat";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { emptyWorld, type Book, type JournalRequest } from "./journal";
 import {
@@ -107,9 +108,7 @@ export class JournalService {
       context,
     });
     return {
-      actors: snapshot.context.records
-        .filter((e) => e.kind === "person" || e.kind === "monster")
-        .map((e) => e.name),
+      ...combatants(snapshot.context.records),
       data: JSON.stringify({ world: snapshot.context, priorLookups: snapshot.sources }),
       lookup: async (topic: string) => {
         const entry = await lookupSRD(

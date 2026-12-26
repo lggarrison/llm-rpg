@@ -24,7 +24,7 @@ import { Button } from "./ui/button";
 import { Sidebar } from "./sidebar";
 import { StoryMessage } from "./story";
 import { Crest } from "./mark";
-import { nonPlayerHandoff } from "@/lib/combat";
+import { nonPlayerHandoff, type Combatants } from "@/lib/combat";
 import { CampaignJournal } from "./journal";
 
 const replyReady = "A new reply from the Dungeon Master is ready.";
@@ -90,8 +90,8 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     onExit,
   );
   const saving = !!savingModel || rules.saving;
-  const [actors, setActors] = useState<{ game: string; names: string[] }>();
-  const onActors = useCallback((game: string, names: string[]) => setActors({ game, names }), []);
+  const [actors, setActors] = useState<{ game: string; names: Combatants }>();
+  const onActors = useCallback((game: string, names: Combatants) => setActors({ game, names }), []);
   const ended = end?.status === "complete" && end.ending;
   const npcTurn =
     !ended &&
@@ -100,7 +100,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     end?.role === "assistant" &&
     rules.settings.ruleset === "d20" &&
     end.ruleset === "d20" &&
-    nonPlayerHandoff(end.content, actors?.game === active ? actors?.names : []);
+    nonPlayerHandoff(end.content, actors?.game === active ? actors?.names : undefined);
   const proposal =
     !ended &&
     end?.status === "complete" &&

@@ -16,6 +16,7 @@ async function recentPlay(db: SupabaseClient, id: string, lastRequest: number) {
     .from("messages")
     .select("turn_id,role,status,started_at")
     .eq("campaign_id", id)
+    .eq("inherited", false)
     .order("position", { ascending: false })
     .limit(2 * (maxSampleTurns + 1));
   if (messages.error) return null;

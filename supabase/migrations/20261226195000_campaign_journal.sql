@@ -28,6 +28,7 @@ create table mistlock.books (
 
 -- A completed reply and its ending are published in the same guarded write.
 alter table public.messages
+  add column inherited boolean not null default false,
   add column ending boolean not null default false,
   add column successor boolean not null default false,
   add constraint valid_ending check (
@@ -35,6 +36,31 @@ alter table public.messages
     (not (ending or successor) or (role='assistant' and status='complete')));
 grant update (ending) on public.messages to authenticated;
 create unique index campaign_ending on public.messages(campaign_id) where ending;
+
+-- Inherited history has no bill in the receiving campaign.
+-- Keep the summary and recent log consistent without transferring the whole history.
+create or replace function public.mistlock_cost(game uuid)
+returns table (estimated_usd numeric, incomplete boolean, request_count bigint, recent jsonb)
+language sql stable security invoker set search_path = '' as $$
+  with calls as (
+    select id, turn_id, created_at, task, model, input_tokens, cached_tokens,
+           cache_write_tokens, output_tokens, estimated_usd
+    from public.ai_usage where campaign_id = game
+  )
+  select sum(u.estimated_usd),
+    count(u.id) <> count(u.estimated_usd) or exists (
+      -- Includes campaigns that started before usage collection.
+      select 1 from public.messages m
+      where m.campaign_id = game and not m.inherited and m.role = 'assistant' and m.status = 'complete'
+        and not exists (select 1 from calls d where d.turn_id = m.turn_id and d.task = 'dm')
+    ),
+    count(u.id),
+    coalesce((select jsonb_agg(r order by r.id desc)
+      from (select * from calls order by id desc limit 5) r), '[]'::jsonb)
+  from public.campaigns c left join calls u on true
+  where c.id = game
+  group by c.id;
+$$;
 
 create function mistlock.guard_ending() returns trigger
 language plpgsql set search_path = '' as $$
@@ -241,10 +267,10 @@ begin
     -- Positions and turn IDs are campaign-scoped. Retain source links and
     -- correction boundaries. Never copy usage, leases or pending proposals.
     insert into public.messages(campaign_id,turn_id,position,role,content,rolls,dm_model,
-      ruleset,rules_revision,active_rules,rule_draft,decision,successor)
+      ruleset,rules_revision,active_rules,rule_draft,decision,successor,inherited)
       overriding system value
       select destination,m.turn_id,m.position,m.role,m.content,m.rolls,m.dm_model,
-        m.ruleset,m.rules_revision,m.active_rules,m.rule_draft,m.decision,m.successor or m.ending
+        m.ruleset,m.rules_revision,m.active_rules,m.rule_draft,m.decision,m.successor or m.ending,true
       from public.messages m where m.campaign_id=g and m.status='complete' and m.position<=through_pos
       order by m.position;
     update mistlock.books x set edition=b.edition,

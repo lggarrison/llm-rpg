@@ -260,7 +260,17 @@ test("final death seals a campaign and branches preserve only their own history,
     await db.exec(`set app.uid='${other}'`);
     await assert.rejects(branch("hero"), /unavailable/);
     await db.exec(`set app.uid='${owner}'`);
+    const costs = async (id: string) =>
+      (
+        await db.query<{
+          incomplete: boolean;
+          request_count: number;
+          estimated_usd: string | null;
+        }>("select incomplete,request_count,estimated_usd from mistlock_cost($1)", [id])
+      ).rows[0];
+    const emptyBill = { incomplete: false, request_count: 0, estimated_usd: null };
     const early = await branch("hero");
+    assert.deepEqual(await costs(early.id), emptyBill);
     assert.equal((await rpc(early.id, "read")).behind, true);
     await finish(early.id, 22);
     await finish(game, 22);
@@ -274,8 +284,19 @@ test("final death seals a campaign and branches preserve only their own history,
       (await db.query("select * from messages where campaign_id=$1", [safe.id])).rows.length,
       2,
     );
-    await begin(safe.id, randomUUID(), start);
+    assert.deepEqual(await costs(safe.id), emptyBill);
+    const fresh = randomUUID();
+    await begin(safe.id, fresh, start);
     await complete(safe.id, false);
+    assert.equal((await costs(safe.id)).incomplete, true);
+    await db.query(
+      "insert into ai_usage(campaign_id,turn_id,task,model,estimated_usd) values ($1,$2,'dm','gpt-5.4-mini',0.0012)",
+      [safe.id, fresh],
+    );
+    const bill = await costs(safe.id);
+    assert.equal(bill.incomplete, false);
+    assert.equal(bill.request_count, 1);
+    assert.equal(Number(bill.estimated_usd), 0.0012);
     for (const next of [early, await branch("hero")]) {
       const copy = await rpc(next.id, "read");
       assert.equal(copy.world.clock, 22);

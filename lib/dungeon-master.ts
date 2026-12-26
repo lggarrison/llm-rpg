@@ -1,4 +1,4 @@
-import { nonPlayerHandoff } from "./combat";
+import { nonPlayerHandoff, type Combatants } from "./combat";
 import { randomInt } from "node:crypto";
 import OpenAI from "openai";
 import type {
@@ -187,9 +187,8 @@ const endingTool: FunctionTool = {
 
 type Turn = {
   onEnding?: () => void;
-  memory?: {
+  memory?: Combatants & {
     data: string;
-    actors?: string[];
     lookup: (topic: string) => Promise<import("./world").Reference>;
   };
   model: Model;
@@ -211,6 +210,13 @@ type Turn = {
 // Only retry a tool outage. A missing modifier or an undecided target can
 // legitimately stop play and should never trigger a forced roll.
 function reportsDiceOutage(prose: string) {
+  if (
+    prose.includes("?") ||
+    /\b(?:until|unless|without|need|require|missing (?:your |the )?(?:modifier|target))\b/i.test(
+      prose,
+    )
+  )
+    return false;
   const resource =
     /\b(?:dice (?:roller|tool)|roll_dice|roller)\s+(?:(?:is|was|remains|seems)\s+)?(?:still\s+|currently\s+)?(?:unavailable|offline|isn['’]t available|not available|disabled|missing)\b/i;
   const access =
@@ -597,7 +603,7 @@ export async function narrate(
           handoffs < 2 &&
           round < 7 &&
           rolls.length < 14 &&
-          nonPlayerHandoff(prose.slice(roundStart), memory?.actors)
+          nonPlayerHandoff(prose.slice(roundStart), memory)
         ) {
           handoffs++;
           input.push({

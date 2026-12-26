@@ -2,7 +2,7 @@
 
 # What does it cost to play?
 
-Open the gear in the chat header. **Estimated campaign cost** adds up the known charges for this campaign. The prices beside the models estimate what the same style of play would cost with each DM. Changing models leaves past charges intact.
+Open the gear in the chat header. **Estimated campaign cost** adds up the known charges for this campaign. The prices beside the models estimate what the same style of play would cost with each DM. Changing models leaves past charges intact. When you [continue after an ending](gameplay.md#combat-and-campaign-endings), spending starts at zero in the new copy. Inherited turns stay out of its [pace estimate](../app/api/campaigns/%5Bid%5D/cost/route.ts). [Storage tests](../tests/storage.test.ts) verify that only new requests count toward the total.
 
 Choosing a mode, editing or [copying rules](../components/rule-panel.tsx) and reopening a campaign make no model calls. The [browser tests](../tests/browser.mjs) check copying before the first send. The first new Open d20 action in an older campaign includes a [legacy review](../lib/play-rules.ts) even when there are no house rules to import. Recording a rule in chat and rolling under it can each add a model request to a turn. The [live scenarios](../tests/live-rulesets.ts) report estimated costs separately. Continuing after a switch question starts a new turn. No rules still uses the DM for narration.
 

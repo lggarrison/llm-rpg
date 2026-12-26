@@ -565,3 +565,49 @@ test("a repair made during a backlog is ordered before a newer inventory edit", 
   );
   assert.deepEqual(latest.entries.find((e) => e.id === "potion")?.holdings, { mara: 1 });
 });
+
+test("repair a transfer to a newly discovered holder using the sender's post-turn count", () => {
+  const world = correct(start(), "potion", { holdings: { hero: 1 } }, 1, 1);
+  const give = { ...handoff, content: "Rowan accepts both potions." };
+  const report = {
+    entries: [{ kind: "person", id: "rowan", name: "Rowan", evidence: "Rowan accepts" }],
+    moves: [{ item: "potion", from: "hero", to: "rowan", quantity: 2, evidence: "Rowan accepts" }],
+    seconds: 0,
+  };
+  assert.throws(() => applyTurn(world, give, report));
+  assert.throws(() =>
+    applyTurn(correct(world, "potion", { holdings: { hero: 0 } }, 3, 1), give, report),
+  );
+  const repaired = applyTurn(
+    correct(world, "potion", { holdings: { hero: 0 } }, 2, 1),
+    give,
+    report,
+  );
+  assert.deepEqual(repaired.entries.find((e) => e.id === "potion")?.holdings, { rowan: 2 });
+});
+
+test("a return later in the exchange does not erase the original opening stock", () => {
+  const opening = {
+    ...turn,
+    content: "You carry two flasks. Mara accepts both, then hands one back.",
+  };
+  const report = {
+    entries: [
+      {
+        id: "flask",
+        kind: "item",
+        name: "Flask",
+        carriedBy: "hero",
+        carriedQuantity: 2,
+        evidence: "two flasks",
+      },
+    ],
+    moves: [
+      { item: "flask", from: "hero", to: "mara", quantity: 2, evidence: "Mara accepts both" },
+      { item: "flask", from: "mara", to: "hero", quantity: 1, evidence: "hands one back" },
+    ],
+    seconds: 0,
+  };
+  const result = applyTurn(start(), opening, report);
+  assert.deepEqual(result.entries.find((e) => e.id === "flask")?.holdings, { hero: 1, mara: 1 });
+});

@@ -289,9 +289,9 @@ function confirmedLoss(reply: string, proof: string, itemName: string) {
   return true;
 }
 
-// Only explicit post-turn counts for every affected holder can replace a
-// conflicting move. A later correction must not affect an earlier exchange.
-function repairedMove(item: RecordEntry, position: number, move: Move) {
+// Require post-turn counts for all holders the player could edit. A new
+// recipient is absent until the exchange commits, so apply their credit.
+function repairedMove(item: RecordEntry, position: number, move: Move, prior: World) {
   const corrected = new Set<string>();
   for (const c of item.corrections ?? []) {
     if (c.at !== position) continue;
@@ -300,7 +300,11 @@ function repairedMove(item: RecordEntry, position: number, move: Move) {
       else corrected.add(id);
     }
   }
-  return !!move.from && corrected.has(move.from) && (!move.to || corrected.has(move.to));
+  return (
+    !!move.from &&
+    corrected.has(move.from) &&
+    (!move.to || corrected.has(move.to) || !holder(prior, move.to))
+  );
 }
 
 export function applyTurn(
@@ -369,11 +373,15 @@ export function applyTurn(
     if (f.kind === "item") {
       if (f.unique) e.unique = true;
       e.holdings ??= {};
+      // A later return cannot supply the stock needed for the first gift.
+      const firstMove =
+        f.carriedBy &&
+        r.moves.find((m) => m.item === e.id && (m.from === f.carriedBy || m.to === f.carriedBy));
       if (
         f.carriedBy &&
         !Object.hasOwn(e.holdings, f.carriedBy) &&
         !e.depleted?.includes(f.carriedBy) &&
-        !r.moves.some((m) => m.item === e.id && m.to === f.carriedBy) &&
+        (!firstMove || firstMove.to !== f.carriedBy) &&
         (!e.unique || !Object.keys(e.holdings).length)
       ) {
         gear.push({
@@ -420,11 +428,15 @@ export function applyTurn(
       check(holder(w, m.from) && n !== null);
       const count = stock[m.from];
       if (item.depleted?.includes(m.from) || (count != null && count < n)) {
-        check(repairedMove(item, turn.position, m));
-        item.source = turn.turn_id;
-        continue;
-      }
-      if (count != null) {
+        check(repairedMove(item, turn.position, m, world));
+        if (!m.to || holder(world, m.to)) {
+          item.source = turn.turn_id;
+          continue;
+        }
+        // Remove the stale balance before crediting a newly seen holder.
+        // The explicit post-turn correction is applied below as usual.
+        balance(item, m.from, 0);
+      } else if (count != null) {
         balance(item, m.from, count - n);
       } else balance(item, m.from, item.unique ? 0 : null);
     }
