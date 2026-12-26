@@ -1,6 +1,6 @@
 ---
 name: github
-description: "GitHub pull request workflow. Use when opening a PR from a branch (then request a Copilot review and ask the user whether to watch the PR), pushing changes to an existing PR, editing its title or body, or addressing review feedback. Refresh the PR description on every push so Copilot has current context before each review. Fix actionable comments, reply to every comment, and request up to three Copilot reviews unless the user asks for more. Also use when asked to watch, monitor, or babysit a PR for new comments and CI failures until it's mergeable."
+description: "GitHub pull request workflow. Use when opening a PR, pushing changes to an existing PR, editing its title or body, addressing review feedback, or watching a PR for comments and CI failures. Refresh the description on every push. Request Copilot review by default. If Copilot is unavailable, run an independent agent review in a separate thread. Both reviewers share a three-round limit unless the user asks for more. After opening a PR, offer to watch it until it's mergeable."
 ---
 
 # GitHub pull requests
@@ -16,9 +16,8 @@ bar when deciding which review comments to act on.
 
 ## Tools
 
-Every step can be done with either the GitHub CLI (`gh`) or GitHub MCP tools (named
-`github__*` or similar). Use whichever the session has. Don't call the raw REST API with
-`curl` if one of those is available.
+For GitHub operations, use the GitHub CLI (`gh`) or GitHub MCP tools (`github__*` or
+similar). Don't call the raw REST API with `curl` if one of those is available.
 
 | Task                          | `gh` CLI                                                         | GitHub MCP tool                             |
 | ----------------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
@@ -124,16 +123,13 @@ gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "PRRT_
 
 8. **Link issues.** Put `Closes #<n>` in the body for each issue the PR fully resolves, and
    `Refs #<n>` for partial work.
-9. **Request a Copilot review.** Skip this for a draft PR, and when the user or the
-   repo's rules say not to. Otherwise follow
-   [Requesting a Copilot review](#requesting-a-copilot-review), which picks the effort
-   level. This counts as the first of the three Copilot rounds.
-10. **Report back.** Give the user the PR URL, and whether a Copilot review was requested.
-    Name the effort level only if you chose it in the request. Otherwise say it runs at
-    the repo's default, and don't wait for the review to finish to find out.
-11. **Ask whether to watch the PR.** Ask the user if they'd like you to watch it: fix CI
-    failures, and fix and reply to Copilot's comments as they come in. Use the session's
-    question tool if it has one. If they say yes, follow [Watching a PR](#watching-a-pr).
+9. **Start the first review.** Follow [Choosing a reviewer](#choosing-a-reviewer).
+10. **Report back.** Give the user the PR URL and review status. For Copilot, name the
+    effort level if you chose it, otherwise say it runs at the repo's default. For an
+    independent review, explain why Copilot was unavailable and report the findings.
+11. **Ask whether to watch the PR.** Offer to fix CI failures and address review
+    feedback as it comes in. Use the session's question tool if it has one. If they say
+    yes, follow [Watching a PR](#watching-a-pr).
     Skip the question when they already said whether to watch. If the session can't get
     events or schedule a later turn, say you can't watch it on your own and that they can
     ask you to check the PR later.
@@ -191,8 +187,10 @@ fix, or a conflict resolution. Do this even when no further review will be reque
   Use the local head when preparing the description before a push.
 - Before the first review, summarize the whole PR. On the first follow-up, add a short
   paragraph at the end of `Changes` or, if there's no such section, at the end of the
-  opening summary. Describe what changed since Copilot's last review, which findings
-  you addressed, and what checks you ran. Replace that paragraph on later pushes.
+  opening summary. Describe what changed since the last completed review and which
+  checks you ran. Mention addressed findings only if they're already public on the PR.
+  Keep private findings and their outcomes in the author thread. Replace the paragraph
+  on later pushes.
 - Save the body immediately after a successful push. If Copilot automatically reviews
   new pushes, save it just **before** pushing so the review starts with current context.
   If that push fails, restore the title and body to match the remote head.
@@ -218,12 +216,14 @@ user why.
 
 ### 2. Read all the comments
 
-Collect every source. They're separate APIs, and missing one means missing feedback.
+Collect feedback from all applicable sources.
 
 - **Inline review threads:** code comments, with their resolved and outdated state.
 - **Review summaries:** the top-level body of each review (Approve, Request changes,
   Comment). Bots such as Copilot often put findings here.
 - **Conversation comments:** the PR's main timeline.
+- **Independent agent findings:** include the private review returned to the author
+  thread, even when GitHub shows no comments.
 
 Skip threads that are already resolved, and comments you wrote yourself, unless someone has
 replied to them since. Read each remaining thread from start to finish. A later reply can
@@ -252,10 +252,9 @@ Rules for deciding:
   it's blocking. Treat optional or "nit" findings from other bots the same way: fix the
   plainly right ones only if you're already pushing a change, otherwise reply and leave
   them.
-- **Copilot comments that hold up are Fix,** nits included. A Copilot nit on code the PR
-  changed doesn't need a failure scenario, only to be plainly right. Its other findings
-  still need one. Copilot gets a new review after each round of fixes (step 9), so its
-  comments converge instead of piling up.
+- **Verified Copilot and independent agent findings are Fix,** nits included. A nit on
+  code the PR changed only needs to be plainly right. Other findings still need a
+  realistic failure scenario.
 - Human reviewer asks that are small and local, such as renames, nits, an added test, or a
   single-function refactor, count as **Fix**. Large ones, such as multi-file refactors or
   open-ended design feedback, go to **Needs the user**.
@@ -306,8 +305,9 @@ that the pre-push edit matches the new head. Skip this step if you didn't push.
 
 ### 8. Reply to all the comments
 
-Every open comment gets a reply, including the ones you didn't act on. Reply **after**
-pushing so the replies can point to real commits.
+Reply to every open GitHub comment, including those you didn't act on. Reply **after**
+pushing so the replies can point to real commits. For private agent findings, record
+the outcome in the author thread. Don't create GitHub comments to answer them.
 
 - **Inline threads:** reply in the thread itself, not as a new top-level comment.
 - **Review summaries and conversation comments:** post one conversation comment that answers
@@ -323,23 +323,20 @@ pushing so the replies can point to real commits.
   concern.
 - If the repo or tool adds an attribution footer to agent-written comments, include it.
 
-### 9. Request a new Copilot review
+### 9. Request a follow-up review
 
-Ask for another review when this round pushed a commit that fixed one or more Copilot
-comments, or changed behavior. Don't ask again when Copilot's latest review left no
-comments, or every one was **Won't fix** or **Already done**. The PR has converged.
+Ask for another review after pushing fixes for Copilot or independent agent findings
+or changing behavior. If there's no such change, stop when the review is clean or
+every finding was **Won't fix** or **Already done**.
 
-Stop after **three** Copilot rounds on the same PR, counting the review requested when the
-PR was opened, unless the user asks for more. Still fix and reply to the third round's
-comments, but don't request a fourth review on your own. Tell the user the limit was
-reached and what's still open, and ask whether they want more rounds. If they do, keep
-going up to the number they give. The limit stops Copilot from keeping the loop going
-with smaller and smaller issues.
+**Limit the PR to three rounds total**, including the opening review, unless the user
+asks for more. Switching reviewers never resets the count. A fallback replaces a failed
+request in the same round. Still address the third round's findings. Report anything
+left open and ask before requesting a fourth round.
 
-After updating the description and replying, ask Copilot to review the new head as
-described in [Requesting a Copilot review](#requesting-a-copilot-review). Also re-request
-review from human reviewers whose "Request changes" you just addressed
-(`gh pr edit <n> --add-reviewer <login>`).
+After updating the description and replying, [choose a reviewer](#choosing-a-reviewer)
+for the new head. Also re-request review from human reviewers whose "Request changes"
+you just addressed (`gh pr edit <n> --add-reviewer <login>`).
 
 ### 10. Report
 
@@ -349,37 +346,69 @@ Tell the user:
   reason), answered, or waiting on them.
 - The commits you pushed and whether CI is green on the new head.
 - Whether the title or body changed.
-- Whether Copilot review was requested.
+- Which reviewer was used, why any fallback was needed, and the round and outcome.
 
-When Copilot's new review comes in, run the loop again from step 1. If it has nothing new
+When either review comes in, run the loop again from step 1. If it has nothing new
 to act on, stop there. If the user asked you to watch the PR, keep going as described in
 [Watching a PR](#watching-a-pr).
 
-## Requesting a Copilot review
+## Choosing a reviewer
 
-Before each request, confirm the saved description matches the current head. If it's
-stale, [refresh it](#when-to-update-the-title-or-body) first. If you can't save the
-update, tell the user and hold the review request.
+Skip review for drafts and when the user or repo rules say to skip it. Respect the
+[round limit](#9-request-a-follow-up-review) for both reviewers. Before each round,
+confirm the saved description matches the current head. If it's stale,
+[refresh it](#when-to-update-the-title-or-body) first. If you can't save the update,
+tell the user and hold the review request.
+
+1. **Avoid duplicate reviews.** Check GitHub's review requests, reviews, timeline,
+   and the author thread for this head SHA. If Copilot or the independent agent
+   already reviewed it, use that result. Wait for an in-progress review unless
+   GitHub or Copilot confirms that the same request failed. Track the reviewer,
+   round, SHA, and outcome across watch check-ins.
+2. **Prefer Copilot.** [Request a Copilot review](#requesting-a-copilot-review)
+   unless you already know it's unavailable. For a timeout or temporary rate limit,
+   wait and recheck the request status. Silence alone doesn't justify a fallback.
+3. **If Copilot can't review**, automatically start a
+   [sequestered agent review](#sequestered-agent-review). Examples include exhausted
+   credits, disabled reviews, missing licenses or permissions, and confirmed service
+   failures. A failure notice can arrive after GitHub accepts the request. It
+   overrides a stale pending status and never counts as a clean review. Use the
+   fallback for subsequent rounds while the cause persists.
+
+### Requesting a Copilot review
 
 Copilot code review runs at an effort level. **Lite** is a quick pass for straightforward
 changes. **Balanced** uses a stronger model and costs more. Ask for Lite unless the user
 asks for Balanced, or the change is large or risky (security, auth, data migrations,
 concurrency).
 
-1. **Don't double up.** Check the PR's requested reviewers and reviews first. If a Copilot
-   review is already requested or running on the current head, for example because the
-   repo asks Copilot to review every new PR, don't request another.
-2. **Request it:**
-   - MCP: `request_copilot_review` with owner, repo, and PR number.
-   - CLI: `gh pr edit <n> --add-reviewer @copilot`. This needs a recent `gh`. If it fails,
-     use `gh api -X POST repos/OWNER/REPO/pulls/<n>/requested_reviewers -f 'reviewers[]=copilot-pull-request-reviewer[bot]'`.
-   - **Effort level:** if the tool, `gh`, or the API takes an effort level, pass the
-     level chosen above. Check its help or schema rather than guessing a flag name. If
-     none does, the review runs at the repo's or organization's default level. Request it
-     anyway and tell the user which level it ran at. Copilot's review overview says
-     which.
-3. **If Copilot code review isn't enabled** for the repo, the request fails. Say so
-   instead of retrying.
+- MCP: `request_copilot_review` with owner, repo, and PR number.
+- CLI: `gh pr edit <n> --add-reviewer @copilot`. If the installed CLI doesn't support
+  `@copilot`, use
+  `gh api -X POST repos/OWNER/REPO/pulls/<n>/requested_reviewers -f 'reviewers[]=copilot-pull-request-reviewer[bot]'`.
+- If the tool, `gh`, or the API takes an effort level, pass the level chosen above.
+  Check its help or schema before choosing a flag. Otherwise use the repo's or
+  organization's default.
+
+### Sequestered agent review
+
+1. Start a **fresh, read-only thread** for each round, such as a subagent with
+   conversation inheritance turned off. Exclude the author's chat, plans, reasoning,
+   and expected verdict. If the session can't isolate a reviewer, report that the
+   review couldn't run. Don't substitute a self-review. Continue CI checks.
+2. Ask the reviewer to apply [`pr-review`](../pr-review/SKILL.md) and the repo's
+   rules. Supply only the PR title and current body, base and head SHAs, the diff,
+   and read access to relevant files at that head. On follow-up, also give it the
+   previous reviewed SHA, findings, and replies so it can check fixes and review
+   only the new changes, even when the previous reviewer was Copilot.
+3. Have the reviewer return its verdict and reviewed SHA privately to the author
+   thread, with severity, file and line, impact, and suggested fix for each finding.
+   The reviewer must not edit files, push, post to GitHub, or approve the PR.
+4. Confirm the head still matches before using the result. If it moved, keep the
+   verdict tied to the old SHA and review the new changes within the round limit.
+   Report findings to the user and, when addressing feedback or watching, handle
+   them in the [PR review process](#pr-review-process). An agent verdict never
+   counts as a GitHub approval.
 
 ## Watching a PR
 
@@ -387,9 +416,8 @@ Run this when the user asks you to watch, monitor, or babysit a PR, or to "keep 
 green", including when they say yes after you open a PR (see
 [Creating a PR from a branch](#creating-a-pr-from-a-branch)). The goal is a PR that's
 mergeable: CI green on the latest commit, no merge conflict, and no open comment waiting
-on you. While watching, fix and reply to each new Copilot review as it lands and request
-the next one, up to the three-round limit in
-[step 9](#9-request-a-new-copilot-review).
+on you. While watching, handle feedback from either reviewer and request follow-ups
+under the shared [three-round limit](#9-request-a-follow-up-review).
 
 ### How to get notified
 
@@ -425,9 +453,10 @@ conflict and CI fixes, [refresh the PR description](#when-to-update-the-title-or
    files with the repo's tooling rather than by hand, run the checks, and push. Use a
    merge, not a rebase, on a branch others push to.
 3. **CI red on the latest commit?** Handle it as in [CI failures](#ci-failures).
-4. **New comments or reviews?** Compare against what you've already handled. Keep track of
-   the last comment ID or timestamp you processed. For anything new, run the
-   [PR review process](#pr-review-process) from step 1.
+4. **Review status changed?** If Copilot couldn't complete the review, follow
+   [Choosing a reviewer](#choosing-a-reviewer) for that round. For new comments or
+   findings from either reviewer, run the [PR review process](#pr-review-process)
+   from step 1. Track the last comment ID or timestamp processed.
 5. **Nothing new?** Don't post anything. Schedule the next check-in.
 
 Skip events that echo something you did yourself, such as your own replies, your own
