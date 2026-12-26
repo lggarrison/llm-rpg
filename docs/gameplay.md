@@ -13,7 +13,7 @@ Use the button above the opening message or choose **Campaign settings → RPG r
 | Open d20 | The DM follows SRD 5.2.1 unless you establish a house rule. For example, you can say that clearing a floor restores spell slots. |
 | No rules | The DM tells the story without rolls, levels or stats. An injured hand might make climbing harder. Even a one-off dice request leaves the dice tool disabled. |
 | Custom · You decide | You introduce rules. The DM narrates where no rule applies. |
-| Custom · DM suggests | You can introduce a rule or accept a suggestion in chat. The DM should wait for your answer before using a suggestion. You can decline it. |
+| Custom · DM suggests | You can introduce a rule or accept a suggestion in chat. Reply **Approve** or **✓** to adopt the suggestion and resume the action. You can decline it or propose changes instead. |
 | Custom · DM decides | The DM can invent and apply a rule immediately. You can still add your own. |
 
 Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn**, finish that reply first.

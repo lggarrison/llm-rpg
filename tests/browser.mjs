@@ -23,6 +23,7 @@ try {
   let preference = "d20";
   let preferenceFailed = false;
   let missingSource = false;
+  let lostFirstRuleSave = false;
   let failSave = false;
   let costUpdated = false;
   let costUnavailable = false;
@@ -60,6 +61,10 @@ try {
         if (data.rules_revision !== current.rules_revision)
           return route.fulfill({ status: 409, json: { error: "The campaign changed." } });
         Object.assign(current, data, { rules_revision: current.rules_revision + 1 });
+        if (!calls && !lostFirstRuleSave) {
+          lostFirstRuleSave = true;
+          return route.fulfill({ status: 503, json: { error: "Lost rules response." } });
+        }
       }
       const { ruleset, rules_revision, house_rules, custom_rules } = current;
       return route.fulfill({ json: { ruleset, rules_revision, house_rules, custom_rules } });
@@ -319,6 +324,10 @@ try {
   assert.ok(await draftMode.evaluate((el) => el === document.activeElement));
   await draftMode.click();
   assert.equal(await button("DM suggests").getAttribute("aria-pressed"), "true");
+  await selectMode("You decide");
+  await button("Edit Custom rules").click();
+  await ruleText.fill("Original draft rule.");
+  await button("Save rules").click();
   await button("Close settings").click();
   await settings.click();
   await page.getByText("$0.00", { exact: true }).waitFor();
@@ -339,7 +348,28 @@ try {
   assert.match(await editor.inputValue(), /sea wall/);
   await editor.press("Enter");
   await page.getByText("Lost creation response.", { exact: true }).waitFor();
+  assert.equal(games[0].ruleset, "player");
+  assert.equal(games[0].custom_rules, "Original draft rule.");
+  await button("Custom · You decide").click();
+  await selectMode("DM suggests");
+  await button("Edit Custom rules").click();
+  await ruleText.fill(firstRule);
+  await button("Save rules").click();
+  await button("Close settings").click();
   await draftMode.waitFor();
+  assert.match(await editor.inputValue(), /sea wall/);
+  await editor.press("Enter");
+  await page.getByText("Lost rules response.", { exact: true }).waitFor();
+  assert.equal(calls, 0);
+  assert.equal(games[0].custom_rules, firstRule);
+  assert.equal(games[0].ruleset, "suggest");
+  games[0].custom_rules = "Other tab's edit";
+  games[0].rules_revision++;
+  await editor.press("Enter");
+  await page.getByText(/Other tab's edit/).waitFor();
+  assert.equal(calls, 0);
+  assert.ok(await button("Send message").isDisabled());
+  await button("Keep draft rules").click();
   assert.match(await editor.inputValue(), /sea wall/);
   await editor.press("Enter");
   await page.getByText(/she mouths/).waitFor();

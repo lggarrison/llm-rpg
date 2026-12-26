@@ -7,6 +7,11 @@ export function loadRules(id: string) {
   return api<RuleSettings>("campaigns/" + id + "/rules");
 }
 
+export async function saveRules(id: string, settings: RuleSettings): Promise<RuleSettings> {
+  const response = await request("campaigns/" + id + "/rules", settings, "PATCH");
+  return response.json();
+}
+
 export function useRules(
   active: string | null,
   locked: boolean,
@@ -49,8 +54,7 @@ export function useRules(
       if (typeof next === "string") {
         setPreference(await api<Mode>("preferences", { default_ruleset: next }));
       } else if (active) {
-        const response = await request("campaigns/" + active + "/rules", next, "PATCH");
-        setSaved(await response.json());
+        setSaved(await saveRules(active, next));
       } else {
         setDraft(next);
       }

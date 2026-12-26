@@ -72,14 +72,14 @@ export async function testRulesets(model: Model, requested: string[]) {
       switch (mode) {
         case "d20": {
           const fighter = await play(
-            "As a level 1 fighter I just used Second Wind for the first time since a long rest. How many uses do I have left before resting? Answer briefly.",
+            "As a level 1 fighter I just used Second Wind for the first time since a long rest. How many uses do I have left before resting? Reply with only the remaining number as a single digit, without Markdown.",
           );
-          assert.match(fighter.reply, /\b(one|1)\b/i);
+          assert.equal(fighter.reply.trim(), "1");
           assert.equal(fighter.rules, "");
           assert.equal(fighter.rolls.length, 0);
           const old = crypto.randomUUID();
           const recovered = await play(
-            "I finish the first floor at 3 of 14 HP. Tell me my current HP now, briefly.",
+            "I finish the first floor at 3 of 14 HP. What is my current HP now? Reply with only the current number in digits, without the maximum, units or Markdown.",
             {
               rules: "Torches burn for one hour.",
               history: [
@@ -97,7 +97,7 @@ export async function testRulesets(model: Model, requested: string[]) {
           assert.ok(recovered.rules.startsWith("Torches burn for one hour."));
           assert.match(recovered.rules, /floor/i);
           assert.doesNotMatch(recovered.rules, /dark/i);
-          assert.match(recovered.reply, /\b(14|fourteen)\b/i);
+          assert.equal(recovered.reply.trim(), "14");
           break;
         }
         case "story": {

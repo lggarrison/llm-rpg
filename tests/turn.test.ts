@@ -300,6 +300,22 @@ test("a refused or invented rule cannot authorize dice, but accepted suggestions
     assert.throws(() => editRule({ ...rules, mode }, [action], edit("dm").arguments));
   }
   assert.throws(() => editRule(rules, [action, suggestion, refuse], approved.arguments));
+  const misread = edit("approved", refuse.content, stealth, "", true);
+  assert.throws(() => editRule(rules, [action, suggestion, refuse], misread.arguments));
+  assert.throws(() =>
+    editRule(
+      rules,
+      [action, suggestion, { ...accept, content: "Yes, but don't use that rule." }],
+      edit("approved", "Yes").arguments,
+    ),
+  );
+  assert.throws(() =>
+    editRule(
+      rules,
+      [action, { ...suggestion, proposed_ruleset: "story" }, accept],
+      approved.arguments,
+    ),
+  );
   assert.throws(() => editRule(rules, [action], approved.arguments));
   const updates: (string | null)[] = [];
   const turn = {
@@ -311,7 +327,7 @@ test("a refused or invented rule cannot authorize dice, but accepted suggestions
   await narrate(turn, dm([{ ...text, delta: suggestion.content }, complete([])]));
   await narrate(
     { ...turn, messages: [action, suggestion, refuse] },
-    dm([complete([call, approved])], [text, complete([])]),
+    dm([complete([call, misread])], [text, complete([])]),
   );
   await narrate(
     { ...turn, messages: [action, suggestion, accept] },

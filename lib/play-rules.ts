@@ -23,8 +23,9 @@ in the fiction alone. A one-off roll request does not change this mode.`,
   player: `No preset system. Only the player may introduce rules. Never suggest or invent them.
 Until an applicable rule is established, resolve the scene through storytelling alone.`,
   suggest: `No preset system. The player may introduce rules. You may suggest a new rule in a normal
-reply. Ask for approval and stop there, before applying it, rolling or resolving the action.
-Only record an approved suggestion after explicit agreement in a subsequent message. A refusal
+reply. Invite the player to reply "Approve" or ✓ and stop before applying it, rolling or resolving
+the action. Use basis approved only after an explicit, unqualified acceptance in the next message.
+When approved, resume the waiting action. Never treat assent as a player-authored rule. A refusal
 has no effect. Without applicable rules resolve actions narratively.`,
   dm: `No preset system. You or the player may introduce rules. You may invent, record and apply a
 rule immediately. Explain it briefly and use it consistently.`,
@@ -166,19 +167,43 @@ export const editTool: FunctionTool = {
   },
 };
 
+// Validate the whole reply. A model-selected substring can omit a refusal
+// or a qualification. Offer a language-independent approval token in chat.
+function confirmsSuggestion(content: string) {
+  const reply = content
+    .trim()
+    .toLowerCase()
+    .replace(/[\s,.!]+/g, " ")
+    .trim();
+  if (
+    ["✓", "yes", "ok", "okay", "sure", "approve", "approved", "agreed", "i agree"].includes(reply)
+  )
+    return true;
+  const action = reply
+    .replace(/^yes /, "")
+    .replace(/ (?:and )?(?:resolve my attempt now|continue|go ahead)$/, "");
+  return /^(?:use (?:it|that rule)|(?:i )?(?:approve|accept)(?: (?:it|that rule|the rule|your suggestion)(?: for the campaign)?)?)$/.test(
+    action,
+  );
+}
+
 export function editRule(rules: TurnRules, messages: Message[], args: string) {
   const { mode, text, decision } = rules;
   const { before, after, basis, quote } = JSON.parse(args);
   if (mode === "story" || !validRules(before) || !validRules(after) || typeof quote !== "string")
     throw new Error("Invalid rule");
   const source = messages.at(decision ? -3 : -1);
+  const preceding = messages.at(-2);
   const cited = quote.trim() && source?.role === "user" && source.content.includes(quote);
   const allowed =
     (basis === "player" && cited) ||
     (basis === "approved" &&
       mode === "suggest" &&
       cited &&
-      messages.at(-2)?.ruleset === "suggest" &&
+      preceding?.role === "assistant" &&
+      preceding.ruleset === "suggest" &&
+      !preceding.proposed_ruleset &&
+      confirmsSuggestion(source.content) &&
       !decision) ||
     // An invented rule needs no player citation in DM decides.
     (basis === "dm" && mode === "dm") ||

@@ -17,7 +17,7 @@ import { api, explain, readTurn, request, RequestError } from "@/lib/client";
 import { idPattern, maxAction, titleFrom, type Campaign, type Message } from "@/lib/types";
 import { defaultModel, type Model } from "@/lib/models";
 import { CampaignSettings } from "./campaign-settings";
-import { useRules, loadRules } from "./use-rules";
+import { useRules, loadRules, saveRules } from "./use-rules";
 import { modeLabel, type RuleSettings, type Decision } from "@/lib/rules";
 import type { ManageCampaign } from "./campaign-actions";
 import { Button } from "./ui/button";
@@ -63,6 +63,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const [loadFailed, setLoadFailed] = useState(false);
   const [panel, setPanel] = useState<"main" | "rules" | null>(null);
   const newCampaign = useRef<string | null>(null);
+  const [creationConflict, setCreationConflict] = useState<RuleSettings | null>(null);
   const stick = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -216,7 +217,13 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   }, []);
 
   async function send(decision?: Decision) {
-    if (busy || saving || !rules.ready || (decision ? !proposal : !pending && !draft.trim()))
+    if (
+      busy ||
+      saving ||
+      (!active && creationConflict) ||
+      !rules.ready ||
+      (decision ? !proposal : !pending && !draft.trim())
+    )
       return;
     const action = pending
       ? log.at(-2)!.content
@@ -246,15 +253,31 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           title: titleFrom(action),
           dm_model: draftModel,
         });
-        newCampaign.current = null;
         const { ruleset, rules_revision, house_rules, custom_rules } = saved;
-        rules.setSaved({ ruleset, rules_revision, house_rules, custom_rules });
+        let initial = { ruleset, rules_revision, house_rules, custom_rules };
+        // A lost response can leave this ID saved with an earlier draft.
+        // Reconcile edits before sending the pitch or clearing either draft.
+        const desired = rules.settings;
+        if (
+          ruleset !== desired.ruleset ||
+          house_rules !== desired.house_rules ||
+          custom_rules !== desired.custom_rules
+        ) {
+          if (rules_revision !== desired.rules_revision) {
+            setCreationConflict(initial);
+            return;
+          }
+          initial = await saveRules(saved.id, desired);
+        }
+        newCampaign.current = null;
+        setCreationConflict(null);
+        rules.setSaved(initial);
         rules.clearDraft();
-        revision = rules_revision;
+        revision = initial.rules_revision;
         setActive(saved.id);
         setDraftModel(defaultModel);
         game = saved.id;
-        setLibrary((old) => [saved, ...old]);
+        setLibrary((old) => [{ ...saved, ...initial }, ...old.filter((c) => c.id !== saved.id)]);
         history.replaceState(null, "", "#" + game);
       }
       const campaignId = game;
@@ -375,8 +398,47 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     drafts.current.set(draftKey, { text: s });
   }
 
+  async function resolveCreation(settings: RuleSettings) {
+    if (await rules.save(settings)) setCreationConflict(null);
+  }
+
   const composer = (
     <div className="composer-area">
+      {!active && creationConflict && (
+        <div
+          className="mb-3 space-y-2 rounded-xl border border-border bg-card p-3 text-left text-sm"
+          role="alert"
+        >
+          <p>Saved rules changed before the first turn. Review them before sending your draft.</p>
+          <div className="max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+            <p>{modeLabel(creationConflict.ruleset)}</p>
+            <p>Open d20 house rules · {creationConflict.house_rules || "None"}</p>
+            <p>Custom rules · {creationConflict.custom_rules || "None"}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={saving || !!busy}
+              onClick={() => void resolveCreation(creationConflict)}
+            >
+              Use saved rules
+            </Button>
+            <Button
+              size="sm"
+              disabled={saving || !!busy}
+              onClick={() =>
+                void resolveCreation({
+                  ...rules.settings,
+                  rules_revision: creationConflict.rules_revision,
+                })
+              }
+            >
+              Keep draft rules
+            </Button>
+          </div>
+        </div>
+      )}
       {settingsError && (
         <p className="error" role="alert">
           {settingsError}
@@ -438,7 +500,9 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             type="submit"
             size="icon"
             className="send"
-            disabled={!!busy || saving || !rules.ready || !draft.trim()}
+            disabled={
+              !!busy || saving || (!active && !!creationConflict) || !rules.ready || !draft.trim()
+            }
             aria-label="Send message"
           >
             <ArrowUp size={21} />
