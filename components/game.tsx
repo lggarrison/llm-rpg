@@ -1,0 +1,513 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Compass,
+  Flame,
+  Menu,
+  Moon,
+  PanelLeftOpen,
+  RotateCcw,
+  SquarePen,
+} from "lucide-react";
+import { api, explain, readTurn, request, RequestError } from "@/lib/client";
+import { idPattern, maxAction, titleFrom, type Campaign, type Message } from "@/lib/types";
+import { defaultModel, type Model } from "@/lib/models";
+import { CampaignSettings } from "./campaign-settings";
+import type { ManageCampaign } from "./campaign-actions";
+import { Button } from "./ui/button";
+import { Sidebar } from "./sidebar";
+import { StoryMessage } from "./story";
+import { Crest } from "./mark";
+
+const starts = [
+  {
+    title: "Coastal mystery",
+    icon: Moon,
+    text: "A lantern burns in Saltwatch Tower for the first time in a hundred years. I’m the keeper’s last descendant. Let’s play a coastal mystery.",
+  },
+  {
+    title: "Wilderness quest",
+    icon: Compass,
+    text: "I’m a ranger following a trail of summer flowers through a frozen forest. Give me an adventure about exploration and unlikely allies.",
+  },
+  {
+    title: "Tavern intrigue",
+    icon: Flame,
+    text: "I want a heist full of witty banter. I’m a bard in a crowded tavern, and someone has just paid me to steal my own lute.",
+  },
+];
+
+export default function Game({ email, onExit }: { email: string; onExit: () => void }) {
+  const [library, setLibrary] = useState<Campaign[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [log, setLog] = useState<Message[]>([]);
+  const [draft, setDraft] = useState("");
+  const [draftModel, setDraftModel] = useState<Model>(defaultModel);
+  const [savingModel, setSavingModel] = useState<Model | null>(null);
+  const [settingsError, setSettingsError] = useState("");
+  const [costVersion, setCostVersion] = useState(0);
+  const [claiming, setClaiming] = useState(false);
+  const drafts = useRef(new Map<string, { text: string; turn?: string }>());
+  const [busy, setBusy] = useState<"loading" | "sending" | "leaving" | null>("loading");
+  const [problem, setProblem] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [away, setAway] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const newCampaign = useRef<string | null>(null);
+  const stick = useRef(true);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const end = log.at(-1);
+  const pending = end?.status === "pending";
+  const opening = !log.length && !loadFailed && !busy;
+  const draftKey = active || "new";
+  const campaign = library.find((c) => c.id === active);
+  const title = campaign?.title || "New campaign";
+
+  function changeCampaign(id: string, changes: Partial<Campaign>) {
+    setLibrary((old) => old.map((c) => (c.id === id ? { ...c, ...changes } : c)));
+  }
+
+  const manageCampaign: ManageCampaign = async (id, change) => {
+    try {
+      const path = "campaigns/" + id;
+      if (change.action === "rename") {
+        await request(path, { title: change.title }, "PATCH");
+        changeCampaign(id, { title: change.title, manual_title: true });
+      } else {
+        await request(path, {}, "DELETE");
+        drafts.current.delete(id);
+        if (active === id)
+          await enter(
+            null,
+            library.filter((c) => c.id !== id),
+          );
+        else setLibrary((old) => old.filter((c) => c.id !== id));
+      }
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 401) onExit();
+      else throw e;
+    }
+  };
+  async function chooseModel(next: Model) {
+    setSettingsError("");
+    if (!active) {
+      setDraftModel(next);
+      return;
+    }
+    setSavingModel(next);
+    try {
+      await request("campaigns/" + active, { dm_model: next }, "PATCH");
+      changeCampaign(active, { dm_model: next });
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 401) onExit();
+      else setSettingsError("Couldn’t save the DM model. Please try again.");
+    } finally {
+      setSavingModel(null);
+    }
+  }
+
+  function handleError(e: unknown) {
+    if (e instanceof RequestError && e.status === 401) {
+      onExit();
+      return;
+    }
+    setProblem(explain(e));
+  }
+  function bottom() {
+    const el = scroll.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    stick.current = true;
+    setAway(false);
+  }
+
+  useEffect(() => {
+    if (stick.current) bottom();
+  }, [log, busy, problem]);
+  useEffect(() => {
+    const el = editor.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 180) + "px";
+  }, [draft, busy]);
+
+  const restoreDraft = useCallback((key: string, messages: Message[]) => {
+    const saved = drafts.current.get(key);
+    if (saved?.turn && messages.some((m) => m.turn_id === saved.turn)) drafts.current.delete(key);
+    setDraft(drafts.current.get(key)?.text ?? "");
+  }, []);
+
+  const enter = useCallback(
+    async (id: string | null, list?: Campaign[]) => {
+      setDrawer(false);
+      setAnnouncement("");
+      setSettingsError("");
+      setBusy("loading");
+      setProblem("");
+      setLoadFailed(false);
+      try {
+        const campaigns = list ?? (await api<Campaign[]>("campaigns"));
+        setLibrary(campaigns);
+        const current = id && campaigns.some((c) => c.id === id) ? id : null;
+        const messages = current ? await api<Message[]>("campaigns/" + current) : [];
+        setActive(current);
+        newCampaign.current = null;
+        history.replaceState(null, "", current ? "#" + current : location.pathname);
+        setLog(messages);
+        restoreDraft(current || "new", messages);
+        bottom();
+      } catch (e) {
+        if (e instanceof RequestError && e.status === 401) {
+          onExit();
+          return;
+        }
+        setLoadFailed(true);
+        setProblem(explain(e));
+      } finally {
+        setBusy(null);
+      }
+    },
+    [onExit, restoreDraft],
+  );
+
+  function load() {
+    const id = location.hash.slice(1);
+    void enter(idPattern.test(id) ? id : null);
+  }
+  useEffect(() => {
+    load();
+  }, []);
+
+  async function send() {
+    if (busy || savingModel || (!pending && !draft.trim())) return;
+    const action = pending ? log.at(-2)!.content : draft.trim();
+    const unconfirmed = drafts.current.get(draftKey)?.turn;
+    const turn = pending ? end!.turn_id : (unconfirmed ?? crypto.randomUUID());
+    const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
+    let game = active;
+    let accepted = false;
+    setAnnouncement("");
+    setProblem("");
+    setSettingsError("");
+    setClaiming(true);
+    setBusy("sending");
+    bottom();
+    try {
+      if (!game) {
+        newCampaign.current ??= crypto.randomUUID();
+        const saved = await api<Campaign>("campaigns", {
+          id: newCampaign.current,
+          title: titleFrom(action),
+          dm_model: draftModel,
+        });
+        setActive(saved.id);
+        setDraftModel(defaultModel);
+        game = saved.id;
+        setLibrary((old) => [saved, ...old]);
+        history.replaceState(null, "", "#" + game);
+      }
+      const campaignId = game;
+      const path = "campaigns/" + campaignId;
+      const before = pending ? log.slice(0, -2) : log;
+      const player: Message = {
+        turn_id: turn,
+        role: "user",
+        content: action,
+        status: "complete",
+        rolls: [],
+      };
+      let reply: Message = {
+        turn_id: turn,
+        role: "assistant",
+        status: "pending",
+        content: "",
+        rolls: pending ? end!.rolls : [],
+      };
+      const display = () => setLog([...before, player, reply]);
+      setLibrary((old) => [
+        ...old.filter((c) => c.id === game),
+        ...old.filter((c) => c.id !== game),
+      ]);
+      if (!pending) {
+        drafts.current.delete(draftKey);
+        // Keep the submission and its id until the server accepts it. A
+        // connection loss can hide a successful reservation from this tab.
+        drafts.current.set(campaignId, { text: draft, turn });
+        setDraft("");
+      }
+      display();
+      const res = await request(path, { turn, previous, action });
+      accepted = true;
+      if (drafts.current.get(campaignId)?.turn === turn) drafts.current.delete(campaignId);
+      const result = await readTurn(
+        res,
+        (event) => {
+          if (event.type === "started") {
+            reply = { ...reply, dm_model: event.model };
+            setClaiming(false);
+          }
+          if (event.type === "text") reply = { ...reply, content: reply.content + event.text };
+          if (event.type === "roll") reply = { ...reply, rolls: [...reply.rolls, event.roll] };
+          display();
+        },
+        // A late title event can arrive after the player has already renamed the campaign.
+        (title) =>
+          setLibrary((old) =>
+            old.map((c) => (c.id === campaignId && !c.manual_title ? { ...c, title } : c)),
+          ),
+        () => setCostVersion((v) => v + 1),
+      );
+      // An earlier attempt may have saved dice before its response reached us.
+      // The retry uses those dice without streaming new roll events.
+      if (result === "reload" || pending || unconfirmed) {
+        const saved = await api<Message[]>(path);
+        setLog(saved);
+        reply = saved.find((m) => m.role === "assistant" && m.turn_id === turn) ?? reply;
+      } else {
+        reply = { ...reply, status: "complete" };
+        display();
+      }
+      if (reply.status === "complete")
+        setAnnouncement("A new reply from the Dungeon Master is ready.");
+    } catch (e) {
+      handleError(e);
+      if (game && !accepted && !pending) {
+        setLog(log);
+        restoreDraft(game, log);
+      }
+      if (game && e instanceof RequestError && e.status === 409) {
+        try {
+          const latest = await api<Message[]>("campaigns/" + game);
+          restoreDraft(game, latest);
+          setLog(latest);
+        } catch {
+          /* Keep the current draft or pending turn for another retry. */
+        }
+      }
+    } finally {
+      setClaiming(false);
+      setBusy(null);
+      if (matchMedia("(pointer:fine)").matches && !document.querySelector('[role="dialog"]'))
+        requestAnimationFrame(() => editor.current?.focus());
+    }
+  }
+
+  async function logout() {
+    setBusy("leaving");
+    try {
+      await api("session", { action: "logout" });
+      history.replaceState(null, "", "/");
+      onExit();
+    } catch (e) {
+      handleError(e);
+      setBusy(null);
+    }
+  }
+  function edit(s: string) {
+    setDraft(s);
+    drafts.current.set(draftKey, { text: s });
+  }
+
+  const composer = (
+    <div className="composer-area">
+      {settingsError && (
+        <p className="error" role="alert">
+          {settingsError}
+        </p>
+      )}
+      {problem && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+      {loadFailed ? (
+        <Button variant="outline" onClick={load}>
+          Reconnect
+        </Button>
+      ) : pending && !busy ? (
+        <div className="retry">
+          {!problem && <p>This turn didn’t finish.</p>}
+          <Button variant="outline" onClick={send} disabled={!!savingModel}>
+            <RotateCcw size={16} />
+            Retry turn
+          </Button>
+        </div>
+      ) : (
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <textarea
+            ref={editor}
+            rows={1}
+            value={draft}
+            maxLength={maxAction}
+            disabled={!!busy}
+            aria-label="Message the Dungeon Master"
+            placeholder={
+              busy === "sending"
+                ? "The Dungeon Master is writing…"
+                : opening
+                  ? "Describe the adventure you want…"
+                  : "What do you do?"
+            }
+            onChange={(e) => edit(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                !matchMedia("(pointer:coarse)").matches
+              ) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <Button
+            type="submit"
+            size="icon"
+            className="send"
+            disabled={!!busy || !!savingModel || !draft.trim()}
+            aria-label="Send message"
+          >
+            <ArrowUp size={21} />
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+
+  return (
+    <div className={"game" + (collapsed ? " collapsed" : "")}>
+      <Sidebar
+        campaigns={library}
+        active={active}
+        email={email}
+        drawer={drawer}
+        onDrawer={setDrawer}
+        disabled={!!busy || !!savingModel}
+        onManage={manageCampaign}
+        onSelect={(id) => {
+          void enter(id, library);
+        }}
+        onClose={() => setCollapsed(true)}
+        logout={logout}
+      />
+      <main className={"chat" + (opening ? " welcome" : "")}>
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+        <header className="chatbar">
+          <Button
+            size="icon"
+            variant="ghost"
+            className="mobile-menu"
+            aria-label="Open campaigns"
+            onClick={() => setDrawer(true)}
+          >
+            <Menu size={20} />
+          </Button>
+          {collapsed && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="open-sidebar"
+              aria-label="Open sidebar"
+              onClick={() => setCollapsed(false)}
+            >
+              <PanelLeftOpen size={18} />
+            </Button>
+          )}
+          <h1>{title}</h1>
+          <Button
+            className="mobile-new"
+            size="icon"
+            variant="ghost"
+            aria-label="New campaign"
+            disabled={!!busy || !!savingModel}
+            onClick={() => void enter(null, library)}
+          >
+            <SquarePen size={19} />
+          </Button>
+          <CampaignSettings
+            key={draftKey}
+            campaignId={active}
+            costVersion={costVersion}
+            model={savingModel ?? campaign?.dm_model ?? draftModel}
+            saving={!!savingModel}
+            disabled={claiming || busy === "loading" || busy === "leaving" || loadFailed}
+            interrupted={pending && !busy}
+            onChoose={chooseModel}
+            error={settingsError}
+          />
+        </header>
+        {opening ? (
+          <section className="welcome-inner">
+            <Crest />
+            <h2>Where does your story begin?</h2>
+            <p>Tell me about your hero, a world you want to explore, or just a feeling.</p>
+            {composer}
+            <div className="ideas">
+              {starts.map(({ title, icon: Icon, text }) => (
+                <Button
+                  key={title}
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    edit(text);
+                    editor.current?.focus();
+                  }}
+                >
+                  <Icon size={15} />
+                  {title}
+                </Button>
+              ))}
+            </div>
+          </section>
+        ) : busy === "loading" ? (
+          <div className="loading" role="status">
+            Opening your adventures…
+          </div>
+        ) : (
+          <>
+            <div
+              className="thread"
+              ref={scroll}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 70;
+                setAway(!stick.current);
+              }}
+            >
+              <div className="transcript">
+                {log.map((m) => (
+                  <StoryMessage
+                    key={m.turn_id + m.role}
+                    message={m}
+                    writing={m.status === "pending" && busy === "sending"}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="dock">
+              {away && (
+                <Button variant="outline" size="icon" aria-label="Jump to latest" onClick={bottom}>
+                  <ArrowDown size={18} />
+                </Button>
+              )}
+              {composer}
+            </div>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

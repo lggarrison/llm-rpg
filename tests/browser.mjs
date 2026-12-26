@@ -1,0 +1,510 @@
+// Only the browser's requests to the game API are stubbed.
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+
+await mkdir(".test-output", { recursive: true });
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+});
+const base = process.env.TEST_URL || "http://127.0.0.1:3219";
+let page;
+try {
+  page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const email = "traveler@example.com";
+  let signedIn = false;
+  let calls = 0;
+  const games = [];
+  const logs = new Map();
+  let failSave = false;
+  let costUpdated = false;
+  let costUnavailable = false;
+  const loginReady = Promise.withResolvers();
+  let costReads = 0;
+  const rolls = [{ count: 1, sides: 20, values: [12], reason: "Athletics" }];
+  const answer =
+    "**Athletics · 12 + 3 = 15 — success**\n\nYou pull yourself over the parapet. As you reach for Mara, the rope goes slack.\n\nBelow, she’s cut herself free. A moment later you see why. The guard at the foot of the wall has your father’s sword.\n\n*“Go,”* she mouths. *“I know him.”*";
+  let stoppedTurn;
+  let conflict;
+  let unconfirmed;
+  await page.route("**/api/**", async (route) => {
+    const req = route.request(),
+      data = req.postDataJSON();
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/session") {
+      if (data?.action === "request") await loginReady.promise;
+      if (data?.action === "verify") signedIn = true;
+      if (data?.action === "logout") signedIn = false;
+      return route.fulfill({ json: { email: signedIn ? email : null } });
+    }
+    assert.ok(signedIn);
+    if (path === "/api/campaigns") {
+      if (!data) return route.fulfill({ json: games });
+      const game = { ...data, updated_at: new Date().toISOString() };
+      games.unshift(game);
+      logs.set(game.id, []);
+      return route.fulfill({ json: game });
+    }
+    if (path.endsWith("/cost")) {
+      costReads++;
+      if (costUnavailable) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+      const current = games.find((c) => c.id === path.split("/").at(-2));
+      assert.ok(current);
+      if (current !== games.at(-1)) {
+        return route.fulfill({
+          json: { estimated_usd: null, incomplete: true, request_count: 0, recent: [] },
+        });
+      }
+      const recent = [
+        {
+          id: 2,
+          model: "gpt-6-luna",
+          task: "title",
+          estimated_usd: 0.000025,
+          input_tokens: 202,
+          cached_tokens: 0,
+          output_tokens: 9,
+        },
+        {
+          id: 1,
+          model: "gpt-6.1-terra",
+          task: "dm",
+          estimated_usd: 0.0023,
+          input_tokens: 1352,
+          cached_tokens: 1289,
+          output_tokens: 39,
+        },
+      ];
+      return route.fulfill({
+        json: {
+          estimated_usd: costUpdated ? 0.031239 : 0.002325,
+          incomplete: calls === 2,
+          request_count: costUpdated ? 4 : 2,
+          play: costUpdated
+            ? {
+                turnsPerHour: 20,
+                perTurn: {
+                  "gpt-6-luna": 0.00015,
+                  "gpt-5.4-mini": 0.002,
+                  "gpt-6.1-terra": 0.0035,
+                  "gpt-6.2-sol": 0.007,
+                  "gpt-6.3-astra": 0.028,
+                },
+              }
+            : {
+                turnsPerHour: null,
+                perTurn: {
+                  "gpt-6-luna": 0.00015,
+                  "gpt-5.4-mini": 0.002,
+                  "gpt-6.1-terra": 0.0035,
+                  "gpt-6.2-sol": 0.007,
+                  "gpt-6.3-astra": 0.028,
+                },
+              },
+          recent,
+        },
+      });
+    }
+    const game = path.split("/").at(-1);
+    const campaign = games.find((c) => c.id === game);
+    if (req.method() === "DELETE") {
+      assert.ok(campaign);
+      if (failSave) return route.fulfill({ status: 503, json: { error: "Delete failed." } });
+      games.splice(games.indexOf(campaign), 1);
+      logs.delete(game);
+      return route.fulfill({ json: { id: game } });
+    }
+    if (req.method() === "PATCH") {
+      if (failSave) return route.fulfill({ status: 503, json: { error: "test save failed" } });
+      if (data.title) {
+        campaign.title = data.title;
+        campaign.manual_title = true;
+        return route.fulfill({ json: campaign });
+      }
+      campaign.dm_model = data.dm_model;
+      return route.fulfill({ json: { dm_model: campaign.dm_model } });
+    }
+    const history = logs.get(game);
+    if (!data) return route.fulfill({ json: history });
+    if (data.action === "I check the door.") {
+      if (!unconfirmed) {
+        unconfirmed = data.turn;
+        return route.fulfill({ status: 503, json: { error: "Not connected." } });
+      }
+      assert.equal(data.turn, unconfirmed);
+    }
+    calls++;
+    const player = {
+      role: "user",
+      turn_id: data.turn,
+      content: data.action,
+      rolls: [],
+      status: "complete",
+    };
+    const reply = {
+      role: "assistant",
+      dm_model: history.at(-1)?.status === "pending" ? history.at(-1).dm_model : campaign.dm_model,
+      turn_id: data.turn,
+      rolls,
+      status: "complete",
+      content: answer,
+    };
+    const send = (events) =>
+      route.fulfill({
+        contentType: "application/x-ndjson",
+        body: events.map((e) => JSON.stringify(e) + "\n").join(""),
+      });
+    if (data.action === "I dodge.") {
+      if (history.at(-1)?.turn_id !== data.turn) {
+        history.push(player, {
+          ...reply,
+          rolls: [{ ...rolls[0], values: [19] }],
+          status: "pending",
+          content: "",
+        });
+        return route.fulfill({ status: 503, json: { error: "Response lost." } });
+      }
+      Object.assign(history.at(-1), { status: "complete", content: "You dodge." });
+      return send([
+        { type: "started", model: reply.dm_model },
+        { type: "text", text: "You dodge." },
+        { type: "done" },
+      ]);
+    }
+    if (data.action === "I check the door.") {
+      conflict = crypto.randomUUID();
+      history.push(
+        { ...player, turn_id: conflict, content: "I look up." },
+        { ...reply, turn_id: conflict, status: "pending", content: "" },
+      );
+      return route.fulfill({ status: 409, json: { error: "The campaign changed." } });
+    }
+    if (conflict && data.turn === conflict) {
+      assert.equal(data.action, "I look up.");
+      history.splice(-2);
+    }
+    if (calls === 2) {
+      stoppedTurn = data.turn;
+      history.push(player, { ...reply, status: "pending", content: "" });
+      return send([
+        { type: "started", model: reply.dm_model },
+        { type: "roll", roll: rolls[0] },
+        { type: "text", text: "You pull" },
+        { type: "error", message: "Connection lost." },
+      ]);
+    }
+    if (calls === 3) {
+      assert.equal(data.turn, stoppedTurn);
+      assert.equal(reply.dm_model, "gpt-6.1-terra");
+      history.splice(-2);
+    }
+    history.push(player, reply);
+    if (calls === 1) campaign.title = "The Saltwatch Wall";
+    return send([
+      { type: "started", model: reply.dm_model },
+      { type: "roll", roll: rolls[0] },
+      { type: "text", text: answer },
+      { type: "done" },
+      ...(calls === 1 ? [{ type: "title", title: campaign.title }] : []),
+    ]);
+  });
+  const snap = async (name) => {
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: ".test-output/" + name + ".png", animations: "disabled" });
+    assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
+  };
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const settings = button("Campaign settings");
+  const announcement = page.getByText("A new reply from the Dungeon Master is ready.");
+  const optionsFor = (title) => button("Campaign options for " + title);
+  const total = page.getByRole("region", { name: "Campaign spending" }).locator("[aria-live]");
+  const radio = (name) => page.getByRole("radio", { name, exact: true });
+  await page.goto(base);
+  await page.getByLabel("Email address").fill(email);
+  const tagline = "Does every door have a key?";
+  assert.ok(await page.getByText(tagline, { exact: true }).isVisible());
+  assert.equal(await page.locator('meta[name="description"]').getAttribute("content"), tagline);
+  await button("Send sign-in code").click();
+  assert.equal(await page.getByLabel("Email address").isEditable(), false);
+  loginReady.resolve();
+  await page.getByLabel("Sign-in code", { exact: true }).fill("12345678");
+  await button("Sign in").click();
+  const editor = page.getByRole("textbox", { name: "Message the Dungeon Master" });
+  await editor.waitFor();
+  await snap("welcome");
+  await button("Coastal mystery").click();
+  assert.match(await editor.inputValue(), /Saltwatch/);
+  await editor.fill("I climb the sea wall and haul my guide up after me.");
+  await settings.click();
+  await page.getByText("$0.00", { exact: true }).waitFor();
+  await page.getByText(/Example cost per turn/).waitFor();
+  assert.deepEqual(await page.locator("fieldset small").allTextContents(), [
+    "$0.0006/turn",
+    "$0.0049/turn",
+    "$0.0063/turn",
+    "$0.0125/turn",
+    "$0.05/turn",
+  ]);
+  assert.equal(await page.getByText(/per 1M tokens/).count(), 0);
+  assert.equal(costReads, 0);
+  assert.equal(await page.getByRole("radio").count(), 5);
+  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  await radio("GPT-6.1 Terra").check();
+  await page.keyboard.press("Escape");
+  assert.match(await editor.inputValue(), /sea wall/);
+  await editor.press("Enter");
+  await page.getByText(/she mouths/).waitFor();
+  await page.getByRole("heading", { name: "The Saltwatch Wall" }).waitFor();
+  await announcement.waitFor({ state: "attached" });
+  assert.equal(games[0].dm_model, "gpt-6.1-terra");
+  await snap("conversation");
+  assert.equal(costReads, 0);
+  await settings.click();
+  await total.getByText("$0.0023", { exact: true }).waitFor();
+  await page.getByText("$0.028/turn", { exact: true }).waitFor();
+  await snap("campaign-settings");
+  await page.getByText(/Cost log · 2 requests/).click();
+  await page.getByText("1,352 in · 1,289 cached · 39 out").waitFor();
+  await page.getByText("<$0.0001", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Download full CSV" }).getAttribute("href"),
+    "/api/campaigns/" + games[0].id + "/cost?format=csv",
+  );
+  await snap("campaign-cost-log");
+  await page.getByText(/Cost log · 2 requests/).click();
+  failSave = true;
+  await radio("GPT-6 Luna").click();
+  await page.getByRole("alert").filter({ hasText: "Couldn’t save" }).waitFor();
+  await snap("settings-error");
+  assert.ok(await radio("GPT-6.1 Terra").isChecked());
+  failSave = false;
+  await button("Close settings").click();
+  costUnavailable = true;
+  await settings.click();
+  await page.getByText(/Couldn’t load estimates/).waitFor();
+  assert.deepEqual(await page.locator("fieldset small").allTextContents(), Array(5).fill("—"));
+  costUnavailable = false;
+  await button("Close settings").click();
+  await editor.fill("What do I see?");
+  await optionsFor("The Saltwatch Wall").click();
+  await button("Rename").waitFor();
+  await snap("campaign-options");
+  await button("Rename").click();
+  const name = page.getByRole("textbox", { name: "Campaign name" });
+  await name.waitFor();
+  assert.equal(await name.inputValue(), "The Saltwatch Wall");
+  await name.fill("   ");
+  assert.ok(await button("Save").isDisabled());
+  await name.fill("  The Last Watch  ");
+  await snap("rename-campaign");
+  failSave = true;
+  await button("Save").click();
+  await page.getByText("test save failed").waitFor();
+  assert.equal(games[0].title, "The Saltwatch Wall");
+  failSave = false;
+  await name.press("Enter");
+  await page.getByRole("heading", { name: "The Last Watch" }).waitFor();
+  assert.equal(await editor.inputValue(), "What do I see?");
+  assert.equal(games[0].dm_model, "gpt-6.1-terra");
+  assert.equal(games[0].title, "The Last Watch");
+  await button("Send message").click();
+  await button("Retry turn").waitFor();
+  assert.equal(await announcement.count(), 0);
+  await settings.click();
+  await page.getByText(/Partial total/).waitFor();
+  const initialReads = costReads;
+  await page.waitForResponse((r) => r.url().endsWith("/cost") && costReads > initialReads);
+  await radio("GPT-6.3 Astra").check();
+  await page.getByText(/Retries keep/).waitFor();
+  await button("Close settings").click();
+  await page.reload();
+  await settings.click();
+  assert.ok(await radio("GPT-6.3 Astra").isChecked());
+  await page.keyboard.press("Escape");
+  await button("Retry turn").click();
+  await page
+    .getByText(/she mouths/)
+    .nth(1)
+    .waitFor();
+  assert.equal(await page.locator("details").count(), 2);
+  await announcement.waitFor({ state: "attached" });
+  await button("New campaign").click();
+  await button("Tavern intrigue").waitFor();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await snap("welcome-mobile");
+  await settings.click();
+  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  await radio("GPT-6 Luna").check();
+  await snap("settings-mobile");
+  await button("Close settings").click();
+  await button("Open campaigns").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "The Last Watch", exact: true })
+    .click();
+  await page
+    .getByText(/she mouths/)
+    .nth(1)
+    .waitFor();
+  await snap("mobile-thread");
+  // Slow the next simulated response so the reader can scroll back during a turn.
+  await page.evaluate(() => {
+    const request = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await request(...args);
+      if (!response.headers.get("content-type")?.includes("ndjson")) return response;
+      window.fetch = request;
+      const text = await response.text();
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            const encoder = new TextEncoder();
+            controller.enqueue(
+              encoder.encode(
+                JSON.stringify({ type: "started", model: "gpt-6.3-astra" }) +
+                  "\n" +
+                  JSON.stringify({ type: "text", text: "A bell rings." }) +
+                  "\n",
+              ),
+            );
+            window.releaseEnding = () => {
+              controller.enqueue(encoder.encode(text));
+              controller.close();
+            };
+          },
+        }),
+        { headers: response.headers },
+      );
+    };
+  });
+  await editor.fill("I wait.");
+  await button("Send message").click();
+  await page.getByText("A bell rings.").waitFor();
+  assert.equal(await announcement.count(), 0);
+  await page.locator(".thread").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await button("Jump to latest").waitFor();
+  await settings.click();
+  await total.getByText("$0.0023", { exact: true }).waitFor();
+  await page.getByText(/Cost log · 2 requests/).click();
+  await snap("cost-log-mobile");
+  await page.getByText(/Cost log · 2 requests/).click();
+  assert.ok(await radio("GPT-6.3 Astra").isChecked());
+  await radio("GPT-6.2 Sol").check();
+  await page.getByText("GPT-6.2 Sol will run the next turn.").waitFor();
+  costUpdated = true;
+  await page.evaluate(() => window.releaseEnding());
+  await page.getByText("$0.0312", { exact: true }).waitFor();
+  await announcement.waitFor({ state: "attached" });
+  await page.getByText(/recent pace is about 20 turns per hour/).waitFor();
+  assert.deepEqual(await page.locator("fieldset small").allTextContents(), [
+    "<$0.01/hr",
+    "$0.04/hr",
+    "$0.07/hr",
+    "$0.14/hr",
+    "$0.56/hr",
+  ]);
+  await snap("hourly-estimates-mobile");
+  await button("Close settings").click();
+  await page
+    .getByText(/she mouths/)
+    .nth(2)
+    .waitFor();
+  assert.equal(await page.locator(".thread").evaluate((el) => el.scrollTop), 0);
+  await button("Jump to latest").click();
+  await button("Jump to latest").waitFor({ state: "hidden" });
+  await button("New campaign").click();
+  await button("Tavern intrigue").waitFor();
+  await editor.fill("I step into the tavern.");
+  await button("Send message").click();
+  await page.getByText(/she mouths/).waitFor();
+  assert.equal(games[0].dm_model, "gpt-6-luna");
+  assert.equal(games[1].dm_model, "gpt-6.2-sol");
+  await page.reload();
+  await settings.click();
+  await page.getByText("No cost data for past requests.").waitFor();
+  await page.getByText("$0.05/turn", { exact: true }).waitFor();
+  assert.ok(await radio("GPT-6 Luna").isChecked());
+  await button("Close settings").click();
+  await editor.fill("I listen closely.");
+  const currentGame = games[0].id;
+  const currentName = games[0].title;
+  await button("Open campaigns").click();
+  await optionsFor("The Last Watch").click();
+  await button("Delete").waitFor();
+  await snap("campaign-options-mobile");
+  await button("Delete").click();
+  await button("Delete campaign").waitFor();
+  await snap("delete-campaign-mobile");
+  await button("Cancel").click();
+  assert.equal(games.length, 2);
+  await optionsFor("The Last Watch").click();
+  await button("Delete").click();
+  failSave = true;
+  await button("Delete campaign").click();
+  await page.getByText("Delete failed.").waitFor();
+  assert.equal(games.length, 2);
+  failSave = false;
+  await button("Delete campaign").click();
+  await optionsFor("The Last Watch").waitFor({ state: "hidden" });
+  assert.equal(games.length, 1);
+  assert.equal(games[0].id, currentGame);
+  await button("Close sidebar").click();
+  assert.equal(await editor.inputValue(), "I listen closely.");
+  await page.getByRole("heading", { name: currentName, exact: true }).waitFor();
+  await button("Open campaigns").click();
+  await optionsFor(currentName).click();
+  await button("Rename").click();
+  await name.fill("The Singing Crow");
+  await button("Save").click();
+  await optionsFor("The Singing Crow").waitFor();
+  await button("Close sidebar").click();
+  await page.getByRole("heading", { name: "The Singing Crow" }).waitFor();
+  await editor.fill("I check the door.");
+  await button("Send message").click();
+  await page.getByText("Not connected.", { exact: true }).waitFor();
+  assert.equal(await editor.inputValue(), "I check the door.");
+  await button("Send message").click();
+  await page.getByText("I look up.", { exact: true }).waitFor();
+  await button("Retry turn").click();
+  await editor.waitFor();
+  assert.equal(await editor.inputValue(), "I check the door.");
+  await editor.fill("I dodge.");
+  await button("Send message").click();
+  await page.getByText("Response lost.", { exact: true }).waitFor();
+  await button("Send message").click();
+  await page.getByText("You dodge.", { exact: true }).waitFor();
+  await page.locator("details.rolls summary").getByText("1d20 · 19", { exact: true }).waitFor();
+  await page.reload();
+  await button("Open campaigns").click();
+  await optionsFor("The Singing Crow").click();
+  await button("Delete").click();
+  await button("Delete campaign").click();
+  await button("Tavern intrigue").waitFor();
+  assert.equal(new URL(page.url()).hash, "");
+  assert.equal(await editor.inputValue(), "");
+  assert.equal(logs.size, 0);
+  await page.reload();
+  await button("Tavern intrigue").waitFor();
+  await button("Open campaigns").click();
+  await page.getByRole("dialog").getByText("Your adventures will appear here.").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Email address").waitFor();
+  assert.equal(games.length, 0);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Passed sign-in, model choices, campaign costs, live refresh, cost log, failed save, automatic title, interruption, reload, retry, mid-turn switch, independent campaigns, rename, cancel, delete, mobile navigation and sign-out",
+  );
+} catch (error) {
+  await page
+    ?.screenshot({ path: ".test-output/failure.png", timeout: 5000 })
+    .catch((cause) => console.warn("Could not capture the failing page.", cause));
+  throw error;
+} finally {
+  await browser.close();
+}
