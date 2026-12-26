@@ -40,7 +40,27 @@ After the first reply, you can keep playing while GPT-6 Luna suggests a title fr
 
 The [DM instructions](../lib/dungeon-master.ts) invite the player to shape a hero through conversation. The server sends the full saved conversation with each new action. That keeps small details such as a promise to an NPC available while we [measure cache reuse](ai-costs.md#measure-cache-reuse). A summary could omit a clue the player later needs.
 
-The DM interprets the active list, rules, modifiers and consequences alongside the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
+The [journal service](../lib/journal-service.ts) adds relevant facts and compatible personal templates to the DM’s context. A matching bell zombie can reappear with the same traits and fresh health in another adventure. Individual possessions, injuries and discoveries stay local. A unique sword can change hands within a campaign. Templates cannot award a second copy. The DM and the checker can still miss details. The entire chat remains in the DM request, so very long adventures can still reach the context limit.
+
+## Campaign journal
+
+In the chat header, open the [journal](../components/journal.tsx). Choose Hero, Items, People, Creatures, Places or Rules, or search your discoveries. **View source turn** returns to the exchange. Open a place to see visits in story time. A week away from your browser takes no game time. A five-hour wait can change who is on duty. A last sighting records what you saw then.
+
+In Open d20, the journal shows seconds and the current combat round. When a round begins, the clock counts its [six seconds](https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf#page=13) once across all participants. A different duration can come from a house rule. The [journal](../lib/world.ts) looks for a quoted headcount before expanding a pack. A score after a name, like “Sentry 12”, cannot create twelve sentries. Each creature has its own wounds. The headcount check recognizes digits and English number words alongside a matching creature name. If you fire a bow and the DM gives an explicit remaining arrow count, the [inventory update](../lib/world.ts) can reconcile a single stack without spending the same arrow twice. The journal records a last known place, so a sighting in the same room alone cannot establish melee reach.
+
+Look under **Items** for confirmed weapons, armor and ammunition. Drawing or pocketing a potion keeps it in the same inventory. A handoff changes the holder. Drinking it removes one. [Journal tests](../tests/world.test.ts) cover these changes and a round split across several replies.
+
+Outside combat, the [story clock](../lib/story-time.ts) can use an explicit arrival time in the narration to correct a travel estimate. For example, leaving at 8:45 AM and arriving at 9:00 AM takes fifteen minutes. The clock can match a repeated time to AM or PM in your opening description. Ambiguous times still depend on the journal checker. [World tests](../tests/world.test.ts) cover arrivals, midnight and combat.
+
+Between turns, use the pencil to correct an entry. An empty item count means unknown. Zero removes a holding. The next action uses saved corrections. If a transfer fails because the starting count was wrong, enter the counts for both holders **after** the transfer. If the recipient is new and missing from the list, enter the sender’s remaining count. Mistlock credits the new recipient during the retry. When several turns are waiting, choose **Apply this edit after the oldest unchecked turn** for a repair to that turn. Save and retry the check. [Inventory tests](../tests/world.test.ts) cover partial repairs and later edits. If another tab changed the entry, compare your draft with the latest version before saving. Use **Manage rules** to change the active rules. [Browser scenarios](../tests/browser.mjs) exercise the journal on desktop and mobile.
+
+A [separate model request](../lib/journal-check.ts) checks each completed exchange. An interrupted reply waits for completion. If **Journal catching up** appears, you can continue. The game retries during play or you can select **Retry check**. Reopening alone never starts a model request. [Inventory tests](../tests/world.test.ts) cover a late update after a correction.
+
+For older adventures, **Build from past turns** checks each earlier exchange in order, with [a charge for each request](ai-costs.md#read-the-cost-log). Pause between turns and resume from the last successful check. Review the draft before saving. Newer records take precedence. **Build as I play** skips the scan permanently for this campaign. Existing chat stays available either way.
+
+### Looking up rules
+
+In Open d20 the DM can [look up a topic](../lib/srd.ts) in the campaign’s SRD 5.2.1 PDF. A matching passage gives the DM a page to consult. A match alone cannot guarantee a correct interpretation. After 90 days the next lookup attempts a fresh check. If the source is unavailable, keep the earlier passage or make a temporary ruling for this game. A house rule takes precedence over published defaults. [Reference tests](../tests/journal-rules.test.ts) cover outages, different rules and cost estimates.
 
 ## How much the DM writes
 
@@ -71,7 +91,23 @@ Imagine you try to vault a gate. The server saves a **19**, then your connection
 
 The [dice tool](../lib/dungeon-master.ts) rolls on the server. When a turn already has saved dice, the server supplies those rolls to the DM and disables new rolls for that reply. The [chat client](../components/game.tsx) reuses the turn ID and reloads the saved messages after a retry, even if the first response never reached the browser.
 
+For a fresh Open d20 attack, the [DM receives earlier dice as past results](../lib/play-rules.ts). If it claims the roller is unavailable on a recognized English combat command, the server can hold back that answer and request a roll once before completing the turn. This can add a paid DM request. A question about a missing modifier can still pause play. The player can always check the actual dice in the conversation.
+
 [Turn tests](../tests/turn.test.ts) check that rolls are saved before display and cannot be replaced on recovery. The [storage test](../tests/storage.test.ts) checks model selection across retries. The [browser test](../tests/browser.mjs) checks the recovered 19 appears without a manual refresh.
+
+## Combat and campaign endings
+
+An ally can act while your hero is down. In Open d20 the [DM](../lib/play-rules.ts) should play through other combatants and mandatory saves in initiative order until you can decide something. Reactions, missing information and explicit pauses can still interrupt play. If a fresh reply hands the turn to someone else, the server can resume up to twice within the same exchange, subject to the usual roll and request limits. These follow-ups can add [DM charges](ai-costs.md#read-the-cost-log).
+
+If an ally starts giving your unconscious hero a potion, the DM should resolve the healing before handing control back. After nine tool rounds or sixteen dice requests, the server can make one last paid request to narrate the saved results without rolling again. If the DM still has forced actions to play, it can signal “Combat continues.” On an older save or at the limit, **Continue combat** requests the next stretch of play. You can also ask a question. The [fallback](../lib/combat.ts) recognizes some explicit English handoffs and can miss others. Opening the game alone never requests narration. [Turn tests](../tests/turn.test.ts) cover intervening combatants, player choices and the limit.
+
+Zero HP can leave a hero unconscious. When the DM confirms the **last player character has died**, the [ending tool](../lib/dungeon-master.ts) generates a short epilogue. The DM judges the outcome using the campaign rules. Mistlock saves the ending with the reply and closes play in that campaign. A journal check that cannot verify every final change can still mark an established hero **Deceased**. If you see a review notice, compare the recorded stats and inventory with the last reply. [Ending tests](../tests/world.test.ts) cover a transfer with an unknown recipient. You can still read it, see its journal and choose any of three paths in the [game](../components/game.tsx).
+
+- **Start a new campaign** opens the usual pitch screen.
+- **Continue with a new hero** opens a copy with the same history and consequences. Describe the next hero. The fallen hero moves to People with their belongings once the journal reaches the ending.
+- **Return to last safe point** opens a copy through the latest safe scene recorded by the journal checker. A scene in combat cannot qualify. If there is no recorded safe point, the copy starts with the original pitch ready to edit and replay.
+
+The branches leave the ending intact. Opening a copy makes no model request. The [browser scenarios](../tests/browser.mjs) exercise all three paths. [Storage tests](../tests/storage.test.ts) check that another tab cannot play past the ending.
 
 ## Open d20 attribution
 

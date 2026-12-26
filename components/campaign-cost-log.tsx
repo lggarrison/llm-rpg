@@ -86,7 +86,15 @@ export function CampaignCostLog({
               <li key={entry.id} className="py-2 last:pb-0">
                 <div className="flex items-center justify-between gap-1">
                   <span>
-                    {models[entry.model].name} · {entry.task === "title" ? "Title" : "DM"}
+                    {models[entry.model].name} ·{" "}
+                    {
+                      {
+                        dm: "DM",
+                        title: "Title",
+                        journal: "Journal",
+                        reconstruction: "Reconstruction",
+                      }[entry.task]
+                    }
                   </span>
                   <span>{displayCost(entry.estimated_usd)}</span>
                 </div>

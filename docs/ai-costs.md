@@ -2,7 +2,7 @@
 
 # What does it cost to play?
 
-Open the gear in the chat header. **Estimated campaign cost** adds up the known charges for this campaign. The prices beside the models estimate what the same style of play would cost with each DM. Changing models leaves past charges intact.
+Open the gear in the chat header. **Estimated campaign cost** adds up the known charges for this campaign. The prices beside the models estimate what the same style of play would cost with each DM. Changing models leaves past charges intact. When you [continue after an ending](gameplay.md#combat-and-campaign-endings), spending starts at zero in the new copy. Inherited turns stay out of its [pace estimate](../app/api/campaigns/%5Bid%5D/cost/route.ts). [Storage tests](../tests/storage.test.ts) verify that only new requests count toward the total.
 
 Choosing a mode, editing or [copying rules](../components/rule-panel.tsx) and reopening a campaign make no model calls. The [browser tests](../tests/browser.mjs) check copying before the first send. The first new Open d20 action in an older campaign includes a [legacy review](../lib/play-rules.ts) even when there are no house rules to import. Recording a rule in chat and rolling under it can each add a model request to a turn. The [live scenarios](../tests/live-rulesets.ts) report estimated costs separately. Continuing after a switch question starts a new turn. No rules still uses the DM for narration.
 
@@ -13,7 +13,7 @@ The shared $25 playtest budget is a reference. Mistlock does not enforce a spend
 The [cost route](../app/api/campaigns/%5Bid%5D/cost/route.ts) looks at the last ten completed turns in the current campaign. The [estimator](../lib/costs.ts) answers two questions.
 
 1. **How fast are you playing?** Measure the gaps between original player submissions. Ignore invalid or nonpositive gaps and breaks of ten minutes or more. Divide the number of usable gaps by the hours they span. The display rounds the pace, but the calculation uses the full value.
-2. **What does a turn cost?** Apply each model's rates to the same recorded token counts and cache activity. Group all DM requests for a turn, including retries and dice follow-ups. Skip a turn for pricing if any DM charge or token count is unknown. The title affects the campaign total only.
+2. **What does a turn cost?** Apply each model's rates to the same recorded token counts and cache activity. Group all DM requests for a turn, including retries and dice follow-ups. Skip a turn for pricing if any DM charge or token count is unknown. [Routine journal checks](../lib/costs.ts) add their recorded price to every DM option. Missing charges exclude the affected turn. The title and one-time reconstruction affect the campaign total only. [Cost tests](../tests/journal-rules.test.ts) compare estimates across DMs.
 
 Multiply the average DM cost per priced turn by the measured pace. Until there are two usable gaps, the picker shows cost per turn. With no usable sample it shows an example based on 5,000 uncached input tokens and 250 output tokens.
 
@@ -21,7 +21,9 @@ Multiply the average DM cost per priced turn by the measured pace. Until there a
 
 ## Read the cost log
 
-Expand **Cost log** for the five latest requests or choose **Download full CSV** for the campaign’s complete spending log. The export contains usage counts, IDs and estimates without the story text. Neither action calls OpenAI. Group the CSV by `turn_id` to see how many requests an action took. Filter `task` to `dm` to exclude the title.
+Expand **Cost log** for the five latest requests or choose **Download full CSV** for the campaign’s complete spending log. The export contains usage counts, IDs and estimates without the story text. Neither action calls OpenAI. Group the CSV by `turn_id` to see how many requests an action took. Filter `task` by `dm`, `title`, `journal` or `reconstruction`. Each completed exchange triggers a separate GPT-6 Luna journal check during play. Retries and reconstruction can add paid calls. When a new Open d20 pitch gives current and maximum HP but the first check finds no records, the [checker](../lib/journal-check.ts) can make one focused follow-up for the opening sheet. [Tests](../tests/journal-rules.test.ts) check that both calls are metered. A long combat exchange may also include a [closing narration](gameplay.md#combat-and-campaign-endings) after the last roll. Generating reusable designs is part of that check. A rule lookup can cause another DM round.
+
+The [cost calculation and CSV export](../lib/costs.ts) accept decimal prices returned as numbers or strings. [Regression tests](../tests/journal-rules.test.ts) cover multiple charges for one turn and the running CSV total.
 
 The server [reserves an entry](../lib/usage-log.ts) before each model call. If it cannot reserve one, it skips the call. Missing usage or a failed update leaves a blank price. A later successful retry does not erase that gap. The [campaign total](../supabase/migrations/20261225202045_campaign_cost.sql) and CSV running total include known costs only. Earlier turns with no usage records cannot be reconstructed.
 

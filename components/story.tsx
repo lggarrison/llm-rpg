@@ -19,7 +19,7 @@ export const StoryMessage = memo(function StoryMessage({
       </div>
     );
   return (
-    <article className="dm" aria-label="Dungeon Master">
+    <article id={"turn-" + m.turn_id} className="dm" aria-label="Dungeon Master">
       <div className="speaker">
         <Die size={21} /> Dungeon Master
       </div>

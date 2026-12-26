@@ -200,6 +200,142 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
   }
 });
 
+test("final death seals a campaign and branches preserve only their own history, hero and inventory", async () => {
+  const db = new PGlite();
+  const owner = randomUUID(),
+    other = randomUUID(),
+    game = randomUUID(),
+    start = randomUUID(),
+    end = randomUUID();
+  try {
+    await setup(db, owner, other);
+    await db.exec("reset role");
+    const key = (await db.query<{ key: string }>("select key from mistlock.server_key")).rows[0]
+      .key;
+    await db.exec(
+      `set role authenticated; insert into campaigns(id,title) values ('${game}','Crossroad')`,
+    );
+    const rpc = async (id: string, op: string, data = {}) =>
+      (
+        await db.query<{ r: any }>("select mistlock_journal($1,$2,$3,$4::jsonb) r", [
+          id,
+          key,
+          op,
+          JSON.stringify(data),
+        ])
+      ).rows[0].r;
+    const begin = (id: string, turn: string, prev: string | null) =>
+      db.query("select mistlock_begin($1,$2,'Explore',gen_random_uuid(),$3,0,null)", [
+        id,
+        turn,
+        prev,
+      ]);
+    const complete = (id: string, ending: boolean) =>
+      db.query(
+        "update messages set content='An outcome',status='complete',attempt=null,ending=$2 where campaign_id=$1 and status='pending'",
+        [id, ending],
+      );
+    const finish = async (id: string, clock: number) => {
+      const job = await rpc(id, "claim");
+      const world = {
+        clock,
+        visits: [],
+        entries: [
+          { id: "hero", kind: "hero", name: "Fern" },
+          { id: "bell", kind: "item", unique: true, holdings: { hero: 1 } },
+          { id: "rope", kind: "item", depleted: ["hero"] },
+        ],
+      };
+      await rpc(id, "finish", { token: job.token, revision: job.revision, world, safe: true });
+    };
+    const branch = (mode: string, id = game) =>
+      rpc(id, "branch", { mode, destination: randomUUID() });
+    await begin(game, start, null);
+    await complete(game, false);
+    await finish(game, 10);
+    await assert.rejects(branch("safe"), /ended/);
+    await begin(game, end, start);
+    await complete(game, true);
+    await assert.rejects(begin(game, randomUUID(), end), /ended/);
+    await db.exec(`set app.uid='${other}'`);
+    await assert.rejects(branch("hero"), /unavailable/);
+    await db.exec(`set app.uid='${owner}'`);
+    const costs = async (id: string) =>
+      (
+        await db.query<{
+          incomplete: boolean;
+          request_count: number;
+          estimated_usd: string | null;
+        }>("select incomplete,request_count,estimated_usd from mistlock_cost($1)", [id])
+      ).rows[0];
+    const emptyBill = { incomplete: false, request_count: 0, estimated_usd: null };
+    const early = await branch("hero");
+    assert.deepEqual(await costs(early.id), emptyBill);
+    assert.equal((await rpc(early.id, "read")).behind, true);
+    await finish(early.id, 22);
+    await finish(game, 22);
+    const safe = await branch("safe");
+    assert.equal(safe.restart, false);
+    const restored = await rpc(safe.id, "read");
+    assert.equal(restored.world.clock, 10);
+    assert.equal(restored.behind, false);
+    assert.equal(restored.world.entries.find((e: any) => e.kind === "hero").name, "Fern");
+    assert.equal(
+      (await db.query("select * from messages where campaign_id=$1", [safe.id])).rows.length,
+      2,
+    );
+    assert.deepEqual(await costs(safe.id), emptyBill);
+    const fresh = randomUUID();
+    await begin(safe.id, fresh, start);
+    await complete(safe.id, false);
+    assert.equal((await costs(safe.id)).incomplete, true);
+    await db.query(
+      "insert into ai_usage(campaign_id,turn_id,task,model,estimated_usd) values ($1,$2,'dm','gpt-5.4-mini',0.0012)",
+      [safe.id, fresh],
+    );
+    const bill = await costs(safe.id);
+    assert.equal(bill.incomplete, false);
+    assert.equal(bill.request_count, 1);
+    assert.equal(Number(bill.estimated_usd), 0.0012);
+    for (const next of [early, await branch("hero")]) {
+      const copy = await rpc(next.id, "read");
+      assert.equal(copy.world.clock, 22);
+      assert.equal(copy.behind, false);
+      const old = copy.world.entries.find((e: any) => e.kind === "person");
+      assert.equal(old.name, "Fern");
+      assert.equal(
+        copy.world.entries.some((e: any) => e.id === "hero"),
+        false,
+      );
+      assert.deepEqual(copy.world.entries.find((e: any) => e.id === "bell").holdings, {
+        [old.id]: 1,
+      });
+      assert.ok(!copy.world.entries.find((e: any) => e.id === "rope").depleted?.includes("hero"));
+      const history = await db.query(
+        "select ending,successor from messages where campaign_id=$1 order by position",
+        [next.id],
+      );
+      assert.equal(history.rows.length, 4);
+      assert.deepEqual(history.rows.at(-1), { ending: false, successor: true });
+      await begin(next.id, randomUUID(), end);
+      await complete(next.id, true);
+      const opening = await branch("safe", next.id);
+      assert.equal(opening.restart, true);
+      assert.equal(
+        (await db.query("select * from messages where campaign_id=$1", [opening.id])).rows.length,
+        0,
+      );
+    }
+    assert.equal(
+      (await rpc(game, "read")).world.entries.find((e: any) => e.kind === "hero").name,
+      "Fern",
+    );
+    await assert.rejects(begin(game, randomUUID(), end), /ended/);
+  } finally {
+    await db.close();
+  }
+});
+
 test("rules upgrade, private choices, atomic switching and staged edits across retries", async () => {
   const db = new PGlite();
   const owner = randomUUID(),

@@ -24,6 +24,8 @@ import { Button } from "./ui/button";
 import { Sidebar } from "./sidebar";
 import { StoryMessage } from "./story";
 import { Crest } from "./mark";
+import { nonPlayerHandoff, type Combatants } from "@/lib/combat";
+import { CampaignJournal } from "./journal";
 
 const replyReady = "A new reply from the Dungeon Master is ready.";
 
@@ -54,6 +56,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const [savingModel, setSavingModel] = useState<Model | null>(null);
   const [settingsError, setSettingsError] = useState("");
   const [costVersion, setCostVersion] = useState(0);
+  const [completed, setCompleted] = useState<{ game: string; turn: string } | null>(null);
   const [claiming, setClaiming] = useState(false);
   const drafts = useRef(new Map<string, { text: string; turn?: string }>());
   const [busy, setBusy] = useState<"loading" | "sending" | "leaving" | null>("loading");
@@ -87,7 +90,19 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     onExit,
   );
   const saving = !!savingModel || rules.saving;
+  const [actors, setActors] = useState<{ game: string; names: Combatants }>();
+  const onActors = useCallback((game: string, names: Combatants) => setActors({ game, names }), []);
+  const ended = end?.status === "complete" && end.ending;
+  const npcTurn =
+    !ended &&
+    !pending &&
+    !end?.successor &&
+    end?.role === "assistant" &&
+    rules.settings.ruleset === "d20" &&
+    end.ruleset === "d20" &&
+    nonPlayerHandoff(end.content, actors?.game === active ? actors?.names : undefined);
   const proposal =
+    !ended &&
     end?.status === "complete" &&
     end.rules_revision === rules.settings.rules_revision &&
     end.proposed_ruleset;
@@ -180,6 +195,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const enter = useCallback(
     async (id: string | null, list?: Campaign[]) => {
       setDrawer(false);
+      setCompleted(null);
       setPanel(null);
       setAnnouncement("");
       setSettingsError("");
@@ -226,14 +242,38 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     load();
   }, []);
 
-  async function send(intent?: Decision | "shorter") {
-    const decision = intent === "shorter" ? undefined : intent;
+  async function branch(mode: "hero" | "safe") {
+    if (!active || !ended || busy || saving) return;
+    setProblem("");
+    setBusy("loading");
+    try {
+      const { id, restart } = await api<{ id: string; restart: boolean }>(
+        "campaigns/" + active + "/branch",
+        { mode },
+      );
+      if (restart) drafts.current.set(id, { text: log[0]?.content ?? "" });
+      await enter(id);
+      if (restart)
+        setProblem("No safe scene was recorded. Your opening message is ready to edit and replay.");
+    } catch (e) {
+      handleError(e);
+      setBusy(null);
+    }
+  }
+
+  async function send(intent?: Decision | "shorter" | "combat") {
+    const decision = intent === "shorter" || intent === "combat" ? undefined : intent;
+    const submission =
+      intent === "combat"
+        ? "Continue combat in initiative order until I can make a decision."
+        : draft;
+    if (ended || (intent === "combat" && (!npcTurn || draft.trim()))) return;
     if (
       busy ||
       saving ||
       (!active && creationConflict) ||
       !rules.ready ||
-      (decision ? !proposal : !pending && !draft.trim())
+      (decision ? !proposal : !pending && !submission.trim())
     )
       return;
     const action = pending
@@ -242,7 +282,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         ? "Switch to " + modeLabel(proposal) + " and continue"
         : decision === "keep"
           ? "Keep " + modeLabel(rules.settings.ruleset) + " and continue"
-          : draft.trim();
+          : submission.trim();
     const unconfirmed = !decision ? drafts.current.get(draftKey)?.turn : undefined;
     const turn = pending ? end!.turn_id : (unconfirmed ?? crypto.randomUUID());
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
@@ -316,7 +356,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         drafts.current.delete(draftKey);
         // Keep the submission and its id until the server accepts it. A
         // connection loss can hide a successful reservation from this tab.
-        drafts.current.set(campaignId, { text: draft, turn });
+        drafts.current.set(campaignId, { text: submission, turn });
         setDraft("");
       }
       display();
@@ -350,6 +390,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
               ruleset: event.mode,
               rules_revision: event.revision,
               proposed_ruleset: event.proposal,
+              ending: event.ending,
             };
           }
           display();
@@ -370,7 +411,10 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         reply = { ...reply, status: "complete" };
         display();
       }
-      if (reply.status === "complete") setAnnouncement(replyReady);
+      if (reply.status === "complete") {
+        setAnnouncement(replyReady);
+        setCompleted({ game: campaignId, turn });
+      }
     } catch (e) {
       handleError(e);
       if (game && !(e instanceof RequestError && e.status === 401)) {
@@ -384,6 +428,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             )
           ) {
             setProblem("");
+            setCompleted({ game, turn });
             setAnnouncement(replyReady);
           }
         } catch (refreshError) {
@@ -471,6 +516,31 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         <Button variant="outline" onClick={load}>
           Reconnect
         </Button>
+      ) : ended ? (
+        <div className="retry">
+          <p>
+            The adventure has ended. Your story stays here. Continuing opens a separate campaign.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button disabled={!!busy || saving} onClick={() => void enter(null, library)}>
+              Start a new campaign
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!!busy || saving}
+              onClick={() => void branch("hero")}
+            >
+              Continue with a new hero
+            </Button>
+            <Button
+              variant="outline"
+              disabled={!!busy || saving}
+              onClick={() => void branch("safe")}
+            >
+              Return to last safe point
+            </Button>
+          </div>
+        </div>
       ) : pending && !busy ? (
         <div className="retry">
           {!problem && (
@@ -512,7 +582,11 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
                 ? "The Dungeon Master is writing…"
                 : opening
                   ? "Describe the adventure you want…"
-                  : "What do you do?"
+                  : npcTurn
+                    ? "Ask the Dungeon Master…"
+                    : end?.successor
+                      ? "Who will take up the story?"
+                      : "What do you do?"
             }
             onChange={(e) => edit(e.target.value)}
             onKeyDown={(e) => {
@@ -595,6 +669,22 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           >
             <SquarePen size={19} />
           </Button>
+          {active && (
+            <CampaignJournal
+              key={"journal-" + active}
+              game={active}
+              onActors={onActors}
+              completed={completed?.game === active ? completed.turn : undefined}
+              pending={!!busy || pending || loadFailed}
+              costChanged={() => setCostVersion((v) => v + 1)}
+              rules={rules.settings}
+              openRules={() => setPanel("rules")}
+              showTurn={(turn) => {
+                stick.current = false;
+                document.getElementById("turn-" + turn)?.scrollIntoView({ block: "center" });
+              }}
+            />
+          )}
           <CampaignSettings
             key={draftKey}
             panel={panel}
@@ -675,6 +765,13 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
                     writing={m.status === "pending" && busy === "sending"}
                   />
                 ))}
+                {npcTurn && !busy && !draft.trim() && !proposal && (
+                  <div className="pb-4">
+                    <Button disabled={saving || !rules.ready} onClick={() => void send("combat")}>
+                      Continue combat
+                    </Button>
+                  </div>
+                )}
                 {proposal && (
                   <div className="flex flex-wrap gap-2 pb-4">
                     <Button disabled={!!busy || saving} onClick={() => void send("switch")}>
