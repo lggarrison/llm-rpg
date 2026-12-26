@@ -4,6 +4,30 @@
 
 A turn starts with a player action and ends with a saved DM reply. A single action can require several model calls, especially when the DM asks for dice.
 
+## Choose a ruleset
+
+Use the button above the opening message or choose **Campaign settings → RPG ruleset**. The [picker](../components/rule-panel.tsx) separates **This campaign** from **Account default**. A new adventure inherits your preferred mode, initially Open d20, with empty lists. A campaign override leaves the default alone. You can choose a mode for the draft even if the preference fails to load.
+
+| Mode | Who decides how an action works? |
+| --- | --- |
+| Open d20 | The DM follows SRD 5.2.1 unless you establish a house rule. For example, you can say that clearing a floor restores spell slots. |
+| No rules | The DM tells the story without rolls, levels or stats. An injured hand might make climbing harder. Even a one-off dice request leaves the dice tool disabled. |
+| Custom · You decide | You introduce rules. The DM narrates where no rule applies. |
+| Custom · DM suggests | You can introduce a rule or accept a suggestion in chat. Reply **Approve** or **✓** to adopt the suggestion and resume the action. You can decline it or propose changes instead. |
+| Custom · DM decides | The DM can invent and apply a rule immediately. You can still add your own. |
+
+Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn**, finish that reply first.
+
+The DM reconciles progression across modes. Suppose you drink a potion in No rules. The wound closes in the story. When you return to Open d20, the DM should account for healing and keep the potion spent. The [simulated turn tests](../tests/turn.test.ts) verify what the model receives. The [live scenarios](../tests/live-rulesets.ts) check sample rulings, rule changes and dice across all five modes. Actual rulings can vary.
+
+## Edit and reuse rules
+
+Under **This campaign**, open **Open d20 house rules** or **Custom rules**. The three Custom choices share a list. No rules pauses both lists. The DM can record ongoing rules as you play. Check the wording, especially after agreeing to a suggestion. Edit or remove rules and choose **Save rules**. The saved wording takes precedence over older chat for future turns.
+
+Use **Copy from campaign** to preview the same list in another adventure you own. **Add to draft** appends the text. For example, copy a rule for sneaking past a guard on a 4 or higher on a d6, then change the target to 5 here. Save to keep your version or choose **Discard**. Each group holds 4,000 characters. Changes stay separate, and the source keeps its original target. The [browser tests](../tests/browser.mjs) also cover missing sources and reviewing a changed list alongside your draft.
+
+Campaigns from before the upgrade start in Open d20 regardless of your account default. Finish any interrupted turn under its original instructions. On the next new Open d20 action the DM looks for lasting player exceptions in the older conversation. Switching to Custom first postpones recovery. Review the result for omissions. Clearing the saved text after recovery leaves it cleared. Only saved text is available to copy.
+
 ## Choose a Dungeon Master
 
 Open **Campaign settings** with the gear in the chat header. All invited players can choose GPT-6 Luna, GPT-5.4 mini (the default), GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. See the [model list](../lib/models.ts) and [settings panel](../components/campaign-settings.tsx).
@@ -16,16 +40,20 @@ After the first reply, you can keep playing while GPT-6 Luna suggests a title fr
 
 The [DM instructions](../lib/dungeon-master.ts) invite the player to shape a hero through conversation. The server sends the full saved conversation with each new action. That keeps small details such as a promise to an NPC available while we [measure cache reuse](ai-costs.md#measure-cache-reuse). A summary could omit a clue the player later needs.
 
-The DM interprets rules, modifiers and consequences from the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
+The DM interprets the active list, rules, modifiers and consequences alongside the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
 
 ## Recover an interrupted roll
 
 Imagine you try to vault a gate. The server saves a **19**, then your connection drops before the DM describes the landing. You switch DMs and select **Retry turn**.
 
-- The original DM uses the saved 19, so a network problem never gives you a second roll. The wording can change.
+- The original DM uses the saved 19 with the same rules. New rolls also save the criteria for judging the result and any rule changes they depend on. The wording can change.
 - If the server already finished, the app loads the saved reply without another generation. Otherwise, a disconnected attempt can hold the turn for up to 110 seconds.
 - Your new DM takes over when you send the next action.
 
 The [dice tool](../lib/dungeon-master.ts) rolls on the server. When a turn already has saved dice, the server supplies those rolls to the DM and disables new rolls for that reply. The [chat client](../components/game.tsx) reuses the turn ID and reloads the saved messages after a retry, even if the first response never reached the browser.
 
 [Turn tests](../tests/turn.test.ts) check that rolls are saved before display and cannot be replaced on recovery. The [storage test](../tests/storage.test.ts) checks model selection across retries. The [browser test](../tests/browser.mjs) checks the recovered 19 appears without a manual refresh.
+
+## Open d20 attribution
+
+This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at [D&D Beyond](https://www.dndbeyond.com/srd). The SRD 5.2.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode). Mistlock summarizes selected mechanics and adapts them for solo play.

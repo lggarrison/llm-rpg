@@ -2,6 +2,7 @@ import { authenticated, body, failure, json, Problem } from "@/lib/server";
 import { campaignName, idPattern, type Campaign } from "@/lib/types";
 import { allRows } from "@/lib/pages";
 import { defaultModel, isModel } from "@/lib/models";
+import { isMode, validRules } from "@/lib/rules";
 
 const columns = "id,title,manual_title,updated_at,dm_model";
 
@@ -21,15 +22,30 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { id, title, dm_model = defaultModel } = await body(request);
+    const {
+      id,
+      title,
+      dm_model = defaultModel,
+      ruleset,
+      house_rules = "",
+      custom_rules = "",
+    } = await body(request);
+    if (!isMode(ruleset) || !validRules(house_rules) || !validRules(custom_rules))
+      throw new Problem(400, "Check your campaign rules.");
     if (!isModel(dm_model)) throw new Problem(400, "Choose a Dungeon Master model.");
     const name = campaignName(title);
     if (typeof id !== "string" || !idPattern.test(id) || !name)
       throw new Problem(400, "Enter a campaign idea.");
     const { db } = await authenticated();
-    const { error } = await db.from("campaigns").insert({ id, title: name, dm_model });
+    const { error } = await db
+      .from("campaigns")
+      .insert({ id, title: name, dm_model, ruleset, house_rules, custom_rules });
     if (error && error.code !== "23505") throw error;
-    const row = await db.from("campaigns").select(columns).eq("id", id).single();
+    const row = await db
+      .from("campaigns")
+      .select(columns + ",ruleset,house_rules,custom_rules,rules_revision")
+      .eq("id", id)
+      .single();
     if (row.error) throw row.error;
     return json(row.data);
   } catch (e) {

@@ -1,11 +1,11 @@
 # Mistlock project wiki
 
-[PR #1](https://github.com/lggarrison/llm-rpg/pull/1) introduces a solo D&D campaign you can leave and resume. You create a character and play in the same conversation. The Dungeon Master (DM) narrates the adventure, and the server rolls the dice.
+Mistlock saves a solo adventure you can leave and resume. You create your hero and play in the same conversation with the Dungeon Master (DM).
 
 ## Play your first scene
 
 1. Sign in with an invited email address and its one-time code. Choose **New campaign**.
-2. Edit a suggested opening or write your own. For example, _I’m a lighthouse keeper’s apprentice. Tonight the lamp is burning underwater. I want a mystery with very little combat._
+2. Check the [ruleset](gameplay.md#choose-a-ruleset) above the opening message. It starts at **Open d20**. Choose the label to change it without losing your pitch. Try _I’m a lighthouse keeper’s apprentice. Tonight the lamp is burning underwater. I want a mystery with very little combat._
 3. Send the message to save the campaign. Describe your hero as the DM asks questions, or start with an action. Try _I tie a rope around my waist and follow the light._ The reply streams into the chat.
 4. Close the tab. When you return, select the campaign in the sidebar to read the saved conversation and rolls. Reopening it makes no model calls.
 
@@ -13,10 +13,10 @@ On a keyboard, Enter sends and Shift+Enter adds a line break. On a touch screen,
 
 ## Manage a campaign
 
-Use the gear in the chat header to choose the DM and check spending. The **…** menu beside a campaign in the sidebar lets you rename or delete it.
+Open [Campaign settings](../components/campaign-settings.tsx) from the gear to choose the DM or check spending. Under **RPG ruleset**, use **This campaign** for the current adventure and **Account default** for new ones. You can [edit or copy rules](gameplay.md#edit-and-reuse-rules) between turns. The **…** menu beside a campaign in the sidebar lets you rename or delete it.
 
 - **Rename** accepts a single line of up to 96 characters. Your name takes precedence even if the automatic title arrives later.
-- **Delete** asks for confirmation. It permanently removes the conversation and dice. If a turn or title is still saving, try again shortly. Deleting the active campaign opens a fresh draft. [Export your cost log](ai-costs.md#read-the-cost-log) first if you need a copy.
+- **Delete** asks for confirmation. It permanently removes that campaign's conversation, rules and dice. If a turn or title is still saving, try again shortly. Deleting the active campaign opens a fresh draft. [Export your cost log](ai-costs.md#read-the-cost-log) first if you need a copy.
 
 ## How it works
 

@@ -1,4 +1,5 @@
 import type { Model } from "./models";
+import type { Mode, Decision } from "./rules";
 
 export type Campaign = {
   id: string;
@@ -29,9 +30,19 @@ export function campaignName(value: unknown) {
     ? name
     : null;
 }
-export type Roll = { reason: string; count: number; sides: number; values: number[] };
+export type Roll = {
+  reason: string;
+  count: number;
+  sides: number;
+  values: number[];
+  adjudication?: string;
+};
 export type Message = {
   turn_id: string;
+  ruleset?: Mode | null;
+  rules_revision?: number;
+  proposed_ruleset?: Mode | null;
+  decision?: Decision | null;
   dm_model?: Model | null;
   role: "user" | "assistant";
   content: string;
@@ -39,9 +50,10 @@ export type Message = {
   status: "pending" | "complete";
 };
 export type StreamEvent =
-  | { type: "started"; model: Model }
+  | { type: "started"; model: Model; mode?: Mode | null; revision?: number }
   | { type: "text"; text: string }
   | { type: "roll"; roll: Roll }
+  | { type: "rules"; mode: Mode; revision: number; proposal: Mode | null; text: string | null }
   | { type: "done" }
   | { type: "title"; title: string }
   | { type: "error"; message: string };

@@ -4,6 +4,8 @@
 
 Open the gear in the chat header. **Estimated campaign cost** adds up the known charges for this campaign. The prices beside the models estimate what the same style of play would cost with each DM. Changing models leaves past charges intact.
 
+Choosing a mode, editing or [copying rules](../components/rule-panel.tsx) and reopening a campaign make no model calls. The [browser tests](../tests/browser.mjs) check copying before the first send. The first new Open d20 action in an older campaign includes a [legacy review](../lib/play-rules.ts) even when there are no house rules to import. Recording a rule in chat and rolling under it can each add a model request to a turn. The [live scenarios](../tests/live-rulesets.ts) report estimated costs separately. Continuing after a switch question starts a new turn. No rules still uses the DM for narration.
+
 The shared $25 playtest budget is a reference. Mistlock does not enforce a spending cap. Check the OpenAI billing dashboard for actual charges, including calls outside the game.
 
 ## How the hourly estimate works
@@ -25,7 +27,7 @@ The server [reserves an entry](../lib/usage-log.ts) before each model call. If i
 
 ## Measure cache reuse
 
-The [DM request](../lib/dungeon-master.ts) uses the campaign ID as the [prompt cache key](https://developers.openai.com/api/docs/guides/prompt-caching/) and keeps the instructions and tools stable. Mistlock still sends the full conversation. To measure reuse, divide total `cached_tokens` by total `input_tokens` across DM requests with known counts. Compare early and late turns, then check after a model change or an overnight break.
+The [DM request](../lib/dungeon-master.ts) uses the campaign ID as the [prompt cache key](https://developers.openai.com/api/docs/guides/prompt-caching/) and sends the full conversation. The active rules and available tools can change the request prefix and reduce reuse. Divide total `cached_tokens` by total `input_tokens` across DM requests with known counts. Compare early and late turns, then check after a rule edit, a model change or an overnight break.
 
 [Model rates](../lib/models.ts) and [per-request pricing](../lib/usage.ts) use [standard text pricing](https://developers.openai.com/api/docs/pricing/) and default cache retention. Check both files and the [pricing tests](../tests/models.test.ts) when rates change.
 

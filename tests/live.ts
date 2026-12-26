@@ -4,6 +4,7 @@ import { narrate, nameCampaign } from "../lib/dungeon-master";
 import { defaultModel, isModel, models, type Model } from "../lib/models";
 import type { Usage } from "../lib/usage";
 import type { Message, Roll } from "../lib/types";
+import { testRulesets } from "./live-rulesets";
 
 async function main() {
   if (process.argv.includes("--compare")) {
@@ -84,6 +85,9 @@ async function main() {
   }
   const model = process.env.TEST_MODEL ?? defaultModel;
   if (!isModel(model)) throw new Error("Unknown test model");
+  if (process.argv.includes("--rulesets")) {
+    return testRulesets(model, process.argv.slice(process.argv.indexOf("--rulesets") + 1));
+  }
   const options = {
     model,
     campaign: crypto.randomUUID(),

@@ -50,7 +50,10 @@ export async function history(db: SupabaseClient, id: string) {
   const rows = await allRows<Message & { position: number }>((after) => {
     const page = db
       .from("messages")
-      .select("position,turn_id,role,content,status,rolls,dm_model", { count: "exact" })
+      .select(
+        "position,turn_id,role,content,status,rolls,dm_model,ruleset,rules_revision,proposed_ruleset,decision",
+        { count: "exact" },
+      )
       .eq("campaign_id", id)
       .order("position")
       .limit(500);

@@ -9,6 +9,7 @@
   --color-muted-foreground: #a5b2bf;
   --color-border: #36434f;
   --color-card: #17222e;
+  --color-background: #101923;
   --color-muted: #202e3c;
 }
 :root {
@@ -413,7 +414,7 @@ button:disabled {
   line-height: 1.6;
 }
 .welcome-inner .composer-area {
-  margin-top: 32px;
+  margin-top: 12px;
 }
 .ideas {
   display: flex;

@@ -4,6 +4,7 @@ import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "
 import { nameCampaign, narrate } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
 import { usageLog } from "@/lib/usage-log";
+import { validRevision, type Mode } from "@/lib/rules";
 
 export const maxDuration = 120;
 type Context = { params: Promise<{ id: string }> };
@@ -69,8 +70,10 @@ export async function DELETE(request: Request, { params }: Context) {
 export async function POST(request: Request, { params }: Context) {
   try {
     const { id } = await params;
-    const { turn, action, previous } = await body(request);
+    const { turn, action, previous, rules_revision, decision = null } = await body(request);
     if (
+      !validRevision(rules_revision) ||
+      (decision !== null && decision !== "switch" && decision !== "keep") ||
       !idPattern.test(id) ||
       typeof turn !== "string" ||
       !idPattern.test(turn) ||
@@ -91,6 +94,8 @@ export async function POST(request: Request, { params }: Context) {
       action,
       claim,
       previous,
+      expected_revision: rules_revision,
+      choice: decision,
     });
     if (error) throw error;
     if (state === "complete") return json({ saved: true });
@@ -124,7 +129,19 @@ export async function POST(request: Request, { params }: Context) {
         };
         let opening: [string, string] | undefined;
         try {
-          const log = await history(db, id);
+          const [log, snapshot] = await Promise.all([
+            history(db, id),
+            db
+              .from("messages")
+              .select("active_rules,recover_rules,rule_draft")
+              .eq("campaign_id", id)
+              .eq("turn_id", turn)
+              .eq("attempt", claim)
+              .eq("status", "pending")
+              .single(),
+          ]);
+          if (snapshot.error) throw snapshot.error;
+          const { active_rules, recover_rules, rule_draft } = snapshot.data;
           const pending = log.pop();
           if (
             pending?.turn_id !== turn ||
@@ -132,24 +149,54 @@ export async function POST(request: Request, { params }: Context) {
             !isModel(pending.dm_model)
           )
             throw new Error("Lost turn");
-          emit({ type: "started", model: pending.dm_model });
+          emit({
+            type: "started",
+            model: pending.dm_model,
+            mode: pending.ruleset,
+            revision: pending.rules_revision,
+          });
+          const changes: { rule_draft: string | null; proposed_ruleset: Mode | null } = {
+            rule_draft,
+            proposed_ruleset: null,
+          };
           const content = await narrate({
             model: pending.dm_model,
             campaign: id,
             reserve,
             messages: log,
             saved: pending.rolls,
-            saveRolls: (rolls) => update({ rolls: [...rolls] }),
+            rules: pending.ruleset
+              ? {
+                  mode: pending.ruleset,
+                  text: rule_draft ?? active_rules,
+                  recover: recover_rules && !pending.rolls.length,
+                  decision: pending.decision,
+                }
+              : null,
+            saveRolls: (rolls, draft) => update({ rolls: [...rolls], rule_draft: draft }),
+            onRules: (draft, proposal) => {
+              changes.rule_draft = draft ?? rule_draft;
+              changes.proposed_ruleset = proposal;
+            },
             emit,
             signal,
           });
           await update({
+            ...changes,
             status: "complete",
             attempt: null,
             content,
             title_pending_until:
               log.length === 1 ? new Date(Date.now() + 120000).toISOString() : null,
           });
+          if (pending.ruleset)
+            emit({
+              type: "rules",
+              mode: pending.ruleset,
+              revision: pending.rules_revision!,
+              proposal: changes.proposed_ruleset,
+              text: changes.rule_draft === active_rules ? null : changes.rule_draft,
+            });
           emit({ type: "done" });
           // Only the attempt that committed the first reply can name the campaign.
           if (log.length === 1) opening = [log[0].content, content];
