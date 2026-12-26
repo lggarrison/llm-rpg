@@ -38,6 +38,8 @@ export type Roll = {
   adjudication?: string;
 };
 export type Message = {
+  ending?: boolean;
+  successor?: boolean;
   turn_id: string;
   ruleset?: Mode | null;
   rules_revision?: number;
@@ -53,7 +55,14 @@ export type StreamEvent =
   | { type: "started"; model: Model; mode?: Mode | null; revision?: number }
   | { type: "text"; text: string }
   | { type: "roll"; roll: Roll }
-  | { type: "rules"; mode: Mode; revision: number; proposal: Mode | null; text: string | null }
+  | {
+      type: "rules";
+      ending?: boolean;
+      mode: Mode;
+      revision: number;
+      proposal: Mode | null;
+      text: string | null;
+    }
   | { type: "paused" }
   | { type: "done" }
   | { type: "title"; title: string }

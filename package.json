@@ -12,6 +12,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:browser": "node tests/browser.mjs",
+    "test:journal": "node --env-file=.env.local --import tsx tests/live-journal.ts",
     "test:live": "node --env-file=.env.local --import tsx tests/live.ts",
     "format": "prettier --write app components lib tests next.config.ts"
   },
@@ -33,7 +34,8 @@
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
     "server-only": "0.0.1",
-    "tailwind-merge": "3.7.3"
+    "tailwind-merge": "3.7.3",
+    "unpdf": "3.1.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",

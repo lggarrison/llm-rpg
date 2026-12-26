@@ -4,6 +4,7 @@ import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "
 import { nameCampaign, narrate, ReplyChanged, ReplyLimit } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
 import { usageLog } from "@/lib/usage-log";
+import { JournalService } from "@/lib/journal-service";
 import { validRevision, type Mode } from "@/lib/rules";
 
 export const maxDuration = 120;
@@ -133,6 +134,8 @@ export async function POST(request: Request, { params }: Context) {
       expected_revision: rules_revision,
       choice: decision,
     });
+    if (error?.code === "PT409")
+      throw new Problem(409, "This adventure has ended. Reopen it to see the epilogue.");
     if (error) throw error;
     if (state === "complete") return json({ saved: true });
     if (state === "busy")
@@ -195,7 +198,23 @@ export async function POST(request: Request, { params }: Context) {
             rule_draft,
             proposed_ruleset: null,
           };
+          const memory =
+            pending.ruleset && process.env.MISTLOCK_JOURNAL_KEY
+              ? await new JournalService(db, id)
+                  .memory(pending, claim, log.at(-1)?.content ?? "", rule_draft ?? active_rules)
+                  .catch(() => {
+                    console.warn(
+                      "Journal context unavailable. Continuing with the saved conversation.",
+                    );
+                    return undefined;
+                  })
+              : undefined;
+          let ending = false;
           const content = await narrate({
+            onEnding: () => {
+              ending = true;
+            },
+            memory,
             model: pending.dm_model,
             campaign: id,
             reserve,
@@ -222,6 +241,7 @@ export async function POST(request: Request, { params }: Context) {
           });
           await update({
             ...changes,
+            ending,
             status: "complete",
             attempt: null,
             content,
@@ -231,6 +251,7 @@ export async function POST(request: Request, { params }: Context) {
           if (pending.ruleset)
             emit({
               type: "rules",
+              ending,
               mode: pending.ruleset,
               revision: pending.rules_revision!,
               proposal: changes.proposed_ruleset,

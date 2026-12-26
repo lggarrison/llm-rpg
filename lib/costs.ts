@@ -66,7 +66,7 @@ export const exampleTurn = turnRates(
 
 export function estimatePlay(
   actions: Timing[],
-  rows: (Tokens & { turn_id: string; estimated_usd: number | null })[],
+  rows: (Tokens & { turn_id: string; estimated_usd: number | null; task?: string })[],
 ): PlayEstimate | null {
   // Keep dice follow-ups and retries together. Drop a whole turn if any usage is unknown.
   const incomplete = new Set(
@@ -83,9 +83,16 @@ export function estimatePlay(
   );
   const completed = new Set(actions.map((a) => a.turn_id));
   const requests = rows.filter((r) => completed.has(r.turn_id) && !incomplete.has(r.turn_id));
-  const turns = new Set(requests.map((r) => r.turn_id)).size;
-  if (!turns) return null;
-  return { turnsPerHour: playerPace(actions), perTurn: turnRates(requests, turns) };
+  const dm = requests.filter((r) => r.task !== "journal");
+  const priced = new Set(dm.map((r) => r.turn_id));
+  if (!priced.size) return null;
+  const journal = requests
+    .filter((r) => r.task === "journal" && priced.has(r.turn_id))
+    .reduce((sum, r) => sum + Number(r.estimated_usd ?? 0), 0);
+  const perTurn = turnRates(dm, priced.size);
+  if (journal)
+    for (const model of Object.keys(models) as Model[]) perTurn[model] += journal / priced.size;
+  return { turnsPerHour: playerPace(actions), perTurn };
 }
 
 const hourlyUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -125,7 +132,7 @@ export function costCSV(entries: CostEntry[]) {
         row.cached_tokens,
         row.cache_write_tokens,
         row.output_tokens,
-        row.estimated_usd?.toFixed(9),
+        row.estimated_usd == null ? "" : Number(row.estimated_usd).toFixed(9),
         (total / 1e9).toFixed(9),
       ].join(","),
     );

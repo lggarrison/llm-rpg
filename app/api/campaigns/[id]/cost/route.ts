@@ -16,6 +16,7 @@ async function recentPlay(db: SupabaseClient, id: string, lastRequest: number) {
     .from("messages")
     .select("turn_id,role,status,started_at")
     .eq("campaign_id", id)
+    .eq("inherited", false)
     .order("position", { ascending: false })
     .limit(2 * (maxSampleTurns + 1));
   if (messages.error) return null;
@@ -24,11 +25,14 @@ async function recentPlay(db: SupabaseClient, id: string, lastRequest: number) {
 
   const calls = await db
     .from("ai_usage")
-    .select("turn_id,input_tokens,output_tokens,cached_tokens,cache_write_tokens,estimated_usd", {
-      count: "exact",
-    })
+    .select(
+      "turn_id,task,input_tokens,output_tokens,cached_tokens,cache_write_tokens,estimated_usd",
+      {
+        count: "exact",
+      },
+    )
     .eq("campaign_id", id)
-    .eq("task", "dm")
+    .in("task", ["dm", "journal"])
     .lte("id", lastRequest)
     .in(
       "turn_id",

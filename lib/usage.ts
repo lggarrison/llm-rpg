@@ -27,7 +27,11 @@ export function estimateUSD(model: Model, tokens: Tokens) {
   return Number(((inputCost + output * rates.output * (long ? 1.5 : 1)) / 1_000_000).toFixed(9));
 }
 
-export function measure(task: "dm" | "title", model: Model, usage?: ResponseUsage | null) {
+export function measure(
+  task: "dm" | "title" | "journal" | "reconstruction",
+  model: Model,
+  usage?: ResponseUsage | null,
+) {
   const tokens = {
     input_tokens: usage?.input_tokens ?? null,
     cached_tokens: usage ? (usage.input_tokens_details?.cached_tokens ?? 0) : null,
