@@ -4,6 +4,7 @@ import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "
 import { nameCampaign, narrate, ReplyChanged, ReplyLimit } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
 import { usageLog } from "@/lib/usage-log";
+import { JournalService } from "@/lib/journal-service";
 import { validRevision, type Mode } from "@/lib/rules";
 
 export const maxDuration = 120;
@@ -195,7 +196,19 @@ export async function POST(request: Request, { params }: Context) {
             rule_draft,
             proposed_ruleset: null,
           };
+          const memory =
+            pending.ruleset && process.env.MISTLOCK_JOURNAL_KEY
+              ? await new JournalService(db, id)
+                  .memory(pending, claim, log.at(-1)?.content ?? "", rule_draft ?? active_rules)
+                  .catch(() => {
+                    console.warn(
+                      "Journal context unavailable. Continuing with the saved conversation.",
+                    );
+                    return undefined;
+                  })
+              : undefined;
           const content = await narrate({
+            memory,
             model: pending.dm_model,
             campaign: id,
             reserve,

@@ -58,6 +58,41 @@ function inspecting(inspect: (payload: Payload) => void, ...responses: object[][
     },
   });
 }
+test("a saved journal stays out of narration and a lookup precedes any dice", async () => {
+  const before: string[] = [];
+  const lookup = {
+    type: "function_call",
+    call_id: "rule",
+    name: "lookup_rule",
+    arguments: JSON.stringify({ topic: "Climbing" }),
+  };
+  const result = await narrate(
+    {
+      ...options,
+      memory: {
+        data: "Keeper carries a brass key",
+        lookup: async (topic) => {
+          before.push("reference");
+          return { topic, excerpt: "Climbing test", page: 3 };
+        },
+      },
+      saveRolls: async () => {
+        before.push("roll");
+      },
+    },
+    inspecting(
+      (payload) => {
+        assert.match(JSON.stringify(payload.input), /brass key/);
+        assert.equal(payload.max_output_tokens, 2400);
+      },
+      [complete([lookup, call])],
+      [complete([{ ...call, call_id: "after" }])],
+      [text, complete([])],
+    ),
+  );
+  assert.deepEqual(before, ["reference", "roll"]);
+  assert.equal(result, text.delta);
+});
 test("No rules refuses a dice call before saving or emitting a result", async () => {
   await assert.rejects(
     narrate(
