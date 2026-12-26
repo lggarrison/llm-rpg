@@ -46,6 +46,8 @@ The DM interprets the active list, rules, modifiers and consequences alongside t
 
 The [DM instructions](../lib/dungeon-master.ts) ask for about 20–50 words for a quick answer, 70–150 for a scene, 50–100 for combat or loot and 150–250 for detail on request. These are flexible targets for the whole reply across all five modes. Each model call still has a limit of 2,400 output tokens, including reasoning. The [turn tests](../tests/turn.test.ts) check the instructions and limit. Actual replies vary.
 
+The DM can take more room when a reveal needs context or a quiet moment matters. A small detail can explain a character’s choice. For example, “The guard lowers her spear. Tied around her wrist is the blue ribbon you gave her daughter on the night of the flood.”
+
 If you read an entire lighthouse manual, expect a summary you can act on right away. If you search the keeper’s desk, the DM should keep the two potions, the brass key and the warning that turning it sounds an alarm. You can ask about any detail.
 
 ## Finish an interrupted reply

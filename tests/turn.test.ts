@@ -142,6 +142,9 @@ test("each ruleset gets pacing guidance and the same output budget, including af
     assert.match(guide, /70–150 for normal play/);
     assert.match(guide, /50–100 for combat or loot/);
     assert.match(guide, /150–250/);
+    assert.match(guide, /cause and effect/i);
+    assert.match(guide, /gesture or line of dialogue/i);
+    assert.match(guide, /go beyond the target/i);
     assert.match(guide, /every reward, quantity, effect, clue and consequence/);
     assert.doesNotMatch(guide, /offer to continue|one section at a time/);
   };
@@ -177,6 +180,7 @@ test("a shorter retry keeps the action and rolls, and its instruction lasts one 
     assert.deepEqual(JSON.parse(input.at(-1)!.output!), roll);
   }
   assert.match(requests[0].input[2].content, /this retry only/i);
+  assert.match(requests[0].input[2].content, /why the outcome matters/i);
   assert.equal(requests[0].input[2].role, "developer");
   assert.deepEqual(
     requests[1].input,

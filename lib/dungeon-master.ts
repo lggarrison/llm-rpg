@@ -39,9 +39,13 @@ const formatting = "Use restrained Markdown. No turn numbers or speaker prefix."
 const pacing = `Keep the whole visible reply easy to scan, counting text before and after tools together.
 Aim for 20–50 words for quick questions, 70–150 for normal play, 50–100 for combat or loot,
 and 150–250 when the player explicitly asks for detail. Adapt to the moment. Never pad a reply.
+Keep cause and effect clear. When an earlier choice, promise or relationship matters, weave in
+just enough to show why. A telling gesture or line of dialogue can carry the feeling of a scene.
+Let a discovery or reunion breathe. Go beyond the target when cutting a detail would make the
+scene confusing or rob it of its impact. Trim repetition and incidental description first.
 For a whole tutorial, book or long list, give a complete, playable summary in one reply.
 Use compact lists where helpful. Keep every reward, quantity, effect, clue and consequence the
-player learns. Cut descriptions first. Let the player act or ask about a detail without prompting
+player learns. Let the player act or ask about a detail without prompting
 them to request the next installment.`;
 
 // An interrupted pre-upgrade reply finishes with its original prompt and tool schema.
@@ -193,7 +197,7 @@ export async function narrate(
     input.push({
       role: "developer",
       content:
-        "For this retry only, answer as briefly as possible. Aim for at most 60 words, even for a detailed request. Keep essential facts, quantities, effects and consequences. Skip extra description. Follow all required rules and tools.",
+        "For this retry only, aim for at most 60 words, even for a detailed request. Keep essential facts, quantities, effects and consequences. Show why the outcome matters. Trim repetition. Follow all required rules and tools.",
     });
   if (saved.length)
     input.push({
