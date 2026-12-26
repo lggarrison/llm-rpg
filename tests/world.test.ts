@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyWorld, storyTime } from "../lib/journal";
-import { applyTurn, view, correct, templateFor, mergeDraft } from "../lib/world";
+import { applyTurn, view, correct, templateFor, mergeDraft, memoryView } from "../lib/world";
 const turn = {
   turn_id: "t1",
   position: 1,
@@ -50,6 +50,17 @@ test("reject an impossible transfer or unsupported evidence without changing inv
   assert.throws(() => applyTurn(w, { ...handoff, content: "Mara refuses." }, transfer));
   assert.deepEqual(w.entries.find((x) => x.id === "potion")?.holdings, { hero: 2 });
 });
+test("DM sees when a balance correction belongs between unchecked exchanges", () => {
+  const fields = { holdings: { hero: 3 } };
+  for (const at of [2, 3]) {
+    const w = correct(start(), "potion", fields, at, 1);
+    const record = memoryView(w, [2, 3], false).entries.find((e) => e.id === "potion");
+    assert.deepEqual(record?.holdings, { hero: 2 });
+    assert.deepEqual(record?.corrections, [{ afterExchange: at - 1, fields }]);
+    assert.deepEqual(view(w).entries.find((e) => e.id === "potion")?.holdings, fields.holdings);
+    assert.equal(JSON.stringify(record).includes('"at"'), false);
+  }
+});
 test("an edit after a delayed handoff overrides the hero count and preserves Mara’s potion", () => {
   const w = correct(start(), "potion", { holdings: { hero: 3 } }, 2, 1);
   const result = applyTurn(w, handoff, transfer);
@@ -58,6 +69,41 @@ test("an edit after a delayed handoff overrides the hero count and preserves Mar
     hero: 3,
     mara: 1,
   });
+});
+test("a newly met trader can hand over a potion of an already known type", () => {
+  const next = applyTurn(
+    start(),
+    { ...handoff, content: "A trader gives you a potion." },
+    {
+      entries: [{ id: "trader", kind: "person", name: "Trader", evidence: "trader" }],
+      moves: [
+        { item: "potion", from: "trader", to: "hero", quantity: 1, evidence: "gives you a potion" },
+      ],
+      seconds: 0,
+    },
+  );
+  assert.deepEqual(next.entries.find((x) => x.id === "potion")?.holdings, {
+    hero: 3,
+    trader: null,
+  });
+});
+test("reconstruction remaps an old room when a new person uses the same ID", () => {
+  const later = applyTurn(
+    emptyWorld(),
+    { ...handoff, content: "Vault is a sailor." },
+    {
+      entries: [{ id: "vault", kind: "person", name: "Vault", evidence: "sailor" }],
+      seconds: 60,
+      moves: [],
+    },
+  );
+  const merged = mergeDraft(start(), later);
+  const room = merged.entries.find((e) => e.kind === "place");
+  assert.equal(room?.name, "Vault");
+  assert.notEqual(room?.id, "vault");
+  assert.equal(merged.visits[0].place, room?.id);
+  assert.equal(merged.scene, room?.id);
+  assert.equal(merged.entries.find((e) => e.id === "vault")?.lastSeen, 42960);
 });
 test("a spent stack cannot fund a later transfer", () => {
   const empty = applyTurn(start(), handoff, {

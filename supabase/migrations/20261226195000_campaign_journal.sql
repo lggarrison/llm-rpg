@@ -109,8 +109,10 @@ begin
   insert into mistlock.visits as old (game,source,place,arrival,departure,observation)
     select g,v.source,v.place,v.arrival,v.departure,v.observation from jsonb_to_recordset(w->'visits')
       v(source uuid,place text,arrival bigint,departure bigint,observation text)
-    on conflict(game,source) do update set departure=excluded.departure,observation=excluded.observation
-    where (old.departure,old.observation) is distinct from (excluded.departure,excluded.observation);
+    on conflict(game,source) do update set arrival=excluded.arrival, departure=excluded.departure,
+      place=excluded.place, observation=excluded.observation
+    where (old.arrival,old.departure,old.place,old.observation) is distinct from
+      (excluded.arrival,excluded.departure,excluded.place,excluded.observation);
 end $$;
 
 create function mistlock.world(g uuid) returns jsonb language sql stable set search_path = '' as $$
@@ -167,7 +169,8 @@ begin
   if op='read' then
     return jsonb_build_object('world',mistlock.world(g),'revision',b.revision,'edition',b.edition,
       'choice',b.choice,'latest',last_pos,'checkpoint',b.checkpoint,'behind',last_pos>b.checkpoint,
-      'waiting',(select count(*) from public.messages m where m.campaign_id=g and m.role='assistant'
+      'unchecked',(select coalesce(jsonb_agg(m.position order by m.position),'[]'::jsonb)
+        from public.messages m where m.campaign_id=g and m.role='assistant'
         and m.status='complete' and m.position>b.checkpoint),
       'draft',b.draft,'total',(select count(*) from public.messages m where m.campaign_id=g
         and m.role='assistant' and m.position<=b.boundary),
@@ -253,7 +256,11 @@ begin
   else
     raise exception 'Journal changed' using errcode='PT409';
   end if;
-  update mistlock.books x set revision=x.revision+1,token=null,expires=null where x.game=g;
+  -- A concurrent edit invalidates the result, but the running check must
+  -- still be able to record usage before it releases the campaign.
+  update mistlock.books x set revision=x.revision+1,
+    token=case when op='finish' then null else x.token end,
+    expires=case when op='finish' then null else x.expires end where x.game=g;
   return 'true'::jsonb;
 end $$;
 revoke all on function public.mistlock_journal(uuid,text,text,jsonb) from public,anon,authenticated;

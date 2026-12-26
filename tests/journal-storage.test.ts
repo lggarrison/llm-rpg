@@ -141,6 +141,34 @@ select mistlock_begin('${game}','${turn}','Search','${randomUUID()}',null,0,null
     );
     assert.equal((await call("read")).revision, book.revision);
     assert.equal(book.world.clock, 10);
+    await call("edit", {
+      revision: book.revision,
+      latest: book.latest,
+      world: {
+        ...payload.world,
+        clock: 110,
+        visits: [{ ...payload.world.visits[0], arrival: 110 }],
+      },
+    });
+    assert.equal((await call("read")).world.visits[0].arrival, 110);
+    const second = randomUUID();
+    await db.exec(`select mistlock_begin('${game}','${second}','Look','${randomUUID()}','${turn}',0,null);
+      update messages set status='complete',attempt=null,content='The desk creaks.' where turn_id='${second}' and role='assistant'`);
+    const pending = await call("claim", { scan: false });
+    const beforeEdit = await call("read");
+    await call("edit", {
+      revision: beforeEdit.revision,
+      latest: beforeEdit.latest,
+      world: beforeEdit.world,
+    });
+    await assert.rejects(
+      call("finish", { ...payload, token: pending.token, revision: pending.revision }),
+      /changed/,
+    );
+    await assert.rejects(db.query("delete from campaigns where id=$1", [game]), /finishing a turn/);
+    assert.equal(await call("claim", { scan: false }), null);
+    await call("release", { token: pending.token });
+    assert.deepEqual(beforeEdit.unchecked, [pending.reply.position]);
     await db.exec(`set app.uid='${stranger}'`);
     await assert.rejects(call("read"), /unavailable/);
     await db.exec(`set app.uid='${owner}'`);

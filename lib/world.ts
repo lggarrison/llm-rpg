@@ -13,6 +13,7 @@ import { Problem } from "./request";
 type Correction = { at: number; fields: Partial<Fields> };
 export type RecordEntry = Entry & {
   secret?: string;
+  depleted?: string[];
   corrections?: Correction[];
   design?: Design;
   designFamily?: string;
@@ -120,17 +121,24 @@ function validateStock(world: World, e: RecordEntry) {
   }
   check(!e.unique || total <= 1);
 }
+// An absent stack is unknown until this particular owner has run out.
+function balance(e: RecordEntry, id: string, quantity: number | null) {
+  const stock = (e.holdings ??= {});
+  if (quantity === 0) {
+    delete stock[id];
+    if (!e.depleted?.includes(id)) (e.depleted ??= []).push(id);
+  } else {
+    stock[id] = quantity;
+    if (e.depleted) e.depleted = e.depleted.filter((x) => x !== id);
+  }
+}
 function patch(e: RecordEntry, fields: Partial<Fields>) {
   if (fields.name !== undefined) e.name = fields.name;
   if (fields.detail !== undefined) e.detail = fields.detail;
   if (fields.stats !== undefined) e.stats = fields.stats;
   if (fields.place !== undefined) e.place = fields.place;
   if (fields.holdings) {
-    const stock = (e.holdings ??= {});
-    for (const [id, n] of Object.entries(fields.holdings)) {
-      if (n === 0) delete stock[id];
-      else stock[id] = n;
-    }
+    for (const [id, n] of Object.entries(fields.holdings)) balance(e, id, n);
   }
 }
 export function view(world: World): Journal {
@@ -139,11 +147,32 @@ export function view(world: World): Journal {
     for (const edit of e.corrections ?? []) patch(e, edit.fields);
     delete e.corrections;
     delete e.secret;
+    delete e.depleted;
     delete e.design;
     delete e.designFamily;
     delete e.template;
   }
   return copy;
+}
+// The player sees corrections immediately. The DM needs balances at the
+// checkpoint and the sequence of later edits to replay outstanding turns.
+export function memoryView(world: World, unchecked: number[], story: boolean) {
+  const baseline = view({
+    ...world,
+    entries: world.entries.map(({ corrections, ...entry }) => entry),
+  });
+  return {
+    ...baseline,
+    entries: baseline.entries.map((entry, i) => ({
+      ...entry,
+      stats: story ? undefined : entry.stats,
+      privateNote: world.entries[i].secret,
+      corrections: world.entries[i].corrections?.map(({ at, fields }) => ({
+        afterExchange: unchecked.filter((position) => position <= at).length,
+        fields: story ? { ...fields, stats: undefined } : fields,
+      })),
+    })),
+  };
 }
 export function correct(
   world: World,
@@ -269,20 +298,16 @@ export function applyTurn(
     );
     if (m.from) {
       check(holder(w, m.from) && n !== null);
-      // A known stack that reached zero is gone. On first discovery the
-      // story can establish a handoff even when the prior balance is unknown.
-      check(Object.hasOwn(stock, m.from) || !world.entries.some((e) => e.id === m.item));
+      check(!item.depleted?.includes(m.from));
       const count = stock[m.from];
       if (count != null) {
         check(count >= n);
-        if (count === n) delete stock[m.from];
-        else stock[m.from] = count - n;
-      } else if (item.unique) delete stock[m.from];
-      else stock[m.from] = null;
+        balance(item, m.from, count - n);
+      } else balance(item, m.from, item.unique ? 0 : null);
     }
     if (m.to) {
       check(holder(w, m.to));
-      if (stock[m.to] !== null) stock[m.to] = n === null ? null : (stock[m.to] ?? 0) + n;
+      if (stock[m.to] !== null) balance(item, m.to, n === null ? null : (stock[m.to] ?? 0) + n);
     }
     item.source = turn.turn_id;
     validateStock(w, item);
@@ -314,16 +339,30 @@ export function mergeDraft(draft: World, current: World): World {
   const w = structuredClone(current);
   const old = structuredClone(draft);
   const ids = new Map<string, string>();
+  const reserved = new Set([...w.entries, ...old.entries].map((e) => e.id));
+  let next = 1;
+  for (const n of w.entries) if (n.lastSeen != null) n.lastSeen += old.clock;
   for (const e of old.entries) {
     const match = w.entries.find(
       (n) =>
-        n.id === e.id ||
-        (n.kind === e.kind && (n.kind === "hero" || normalize(n.name) === normalize(e.name))),
+        n.kind === e.kind &&
+        (e.kind === "hero" ||
+          (normalize(n.name) === normalize(e.name) &&
+            (n.id === e.id || e.kind === "place" || e.kind === "item"))),
     );
-    ids.set(e.id, match?.id ?? e.id);
+    let id = match?.id ?? e.id;
+    if (!match && w.entries.some((n) => n.id === id)) {
+      do {
+        id = "past-" + next++;
+      } while (reserved.has(id));
+      reserved.add(id);
+    }
+    ids.set(e.id, id);
   }
   for (const e of old.entries) {
-    if (w.entries.some((n) => n.id === ids.get(e.id))) continue;
+    e.id = ids.get(e.id)!;
+    if (w.entries.some((n) => n.id === e.id)) continue;
+    if (e.depleted) e.depleted = e.depleted.map((id) => ids.get(id) ?? id);
     if (e.place) e.place = ids.get(e.place);
     if (e.holdings)
       e.holdings = Object.fromEntries(
@@ -339,8 +378,6 @@ export function mergeDraft(draft: World, current: World): World {
       v.arrival += old.clock;
       if (v.departure != null) v.departure += old.clock;
     }
-    for (const e of w.entries)
-      if (!old.entries.includes(e) && e.lastSeen != null) e.lastSeen += old.clock;
   } else if (old.scene) w.scene = ids.get(old.scene);
   w.clock += old.clock;
   w.visits = [...earlier, ...w.visits];

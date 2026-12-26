@@ -5,6 +5,7 @@ import {
   applyTurn,
   correct,
   mergeDraft,
+  memoryView,
   templateFor,
   view,
   terms,
@@ -22,7 +23,7 @@ import type { Message } from "./types";
 type PrivateBook = Omit<Book, "world" | "draft"> & {
   world: World;
   draft: World | null;
-  waiting: number;
+  unchecked: number[];
 };
 export class JournalService {
   constructor(
@@ -50,7 +51,7 @@ export class JournalService {
     return this.rpc<PrivateBook>("read");
   }
   async publicBook(): Promise<Book> {
-    const b = await this.read();
+    const { unchecked, ...b } = await this.read();
     return {
       ...b,
       world: view(b.world),
@@ -62,14 +63,14 @@ export class JournalService {
   // facts even if an earlier journal check has since caught up.
   async memory(reply: Message, attempt: string, action: string, rules: string) {
     const book = await this.read();
-    const world = view(book.world);
+    const world = memoryView(book.world, book.unchecked, reply.ruleset === "story");
     const scene = world.entries.find((e) => e.id === world.scene);
     const words = terms(action + " " + (scene?.name ?? "") + " " + (scene?.detail ?? ""));
     const group = family(reply.ruleset, book.edition, rules);
     const templates = await this.rpc<Template[]>("templates", { family: group, terms: words });
-    const hidden = new Map(book.world.entries.map((e) => [e.id, e.secret]));
     const score = (entry: (typeof world.entries)[number]) => {
       if (entry.kind === "hero" || entry.id === world.scene) return 100;
+      if (entry.corrections?.length) return 95;
       if (terms(entry.name).some((s) => words.includes(s))) return 90;
       if (entry.place === world.scene && world.scene) return 70;
       if (
@@ -84,12 +85,7 @@ export class JournalService {
     const records = world.entries
       .filter((e) => reply.ruleset !== "story" || e.kind !== "rule")
       .sort((a, b) => score(b) - score(a) || (b.lastSeen ?? 0) - (a.lastSeen ?? 0))
-      .slice(0, 36)
-      .map((e) => ({
-        ...e,
-        stats: reply.ruleset === "story" ? undefined : e.stats,
-        privateNote: hidden.get(e.id),
-      }));
+      .slice(0, 36);
     const context = {
       clockSeconds: world.clock,
       scene: world.scene,
@@ -97,7 +93,7 @@ export class JournalService {
       records,
       templates: templates.map(({ kind, name, base, traits }) => ({ kind, name, base, traits })),
       behind: book.behind,
-      completedTurnsSinceJournal: book.waiting,
+      completedTurnsSinceJournal: book.unchecked.length,
       edition: book.edition,
     };
     const pin = { turn: reply.turn_id, attempt };
