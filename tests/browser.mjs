@@ -20,6 +20,9 @@ try {
   let calls = 0;
   const games = [];
   const logs = new Map();
+  let preference = "d20";
+  let preferenceFailed = false;
+  let missingSource = false;
   let failSave = false;
   let costUpdated = false;
   let costUnavailable = false;
@@ -42,11 +45,33 @@ try {
       return route.fulfill({ json: { email: signedIn ? email : null } });
     }
     assert.ok(signedIn);
+    if (path === "/api/preferences") {
+      if (preferenceFailed) return route.fulfill({ status: 503, json: { error: "Offline" } });
+      if (data) preference = data.default_ruleset;
+      return route.fulfill({ json: preference });
+    }
+    if (path.endsWith("/rules")) {
+      const current = games.find((c) => c.id === path.split("/").at(-2));
+      const group = new URL(req.url()).searchParams.get("group");
+      if (!current || (group && missingSource))
+        return route.fulfill({ status: 404, json: { error: "Missing campaign" } });
+      if (group) return route.fulfill({ json: { [group]: current[group] } });
+      if (data) {
+        if (data.rules_revision !== current.rules_revision)
+          return route.fulfill({ status: 409, json: { error: "The campaign changed." } });
+        Object.assign(current, data, { rules_revision: current.rules_revision + 1 });
+      }
+      const { ruleset, rules_revision, house_rules, custom_rules } = current;
+      return route.fulfill({ json: { ruleset, rules_revision, house_rules, custom_rules } });
+    }
     if (path === "/api/campaigns") {
       if (!data) return route.fulfill({ json: games });
+      const existing = games.find((c) => c.id === data.id);
+      if (existing) return route.fulfill({ json: existing });
       const game = { ...data, updated_at: new Date().toISOString() };
       games.unshift(game);
       logs.set(game.id, []);
+      if (!calls) return route.fulfill({ status: 503, json: { error: "Lost creation response." } });
       return route.fulfill({ json: game });
     }
     if (path.endsWith("/cost")) {
@@ -130,6 +155,7 @@ try {
     }
     const history = logs.get(game);
     if (!data) return route.fulfill({ json: history });
+    assert.equal(data.rules_revision, campaign.rules_revision);
     if (data.action === "I check the door.") {
       if (!unconfirmed) {
         unconfirmed = data.turn;
@@ -158,6 +184,33 @@ try {
         contentType: "application/x-ndjson",
         body: events.map((e) => JSON.stringify(e) + "\n").join(""),
       });
+    if (data.action === "Give me a mystery without stats." || data.decision) {
+      if (data.decision) {
+        assert.equal(history.at(-1).turn_id, data.previous);
+        assert.equal(history.at(-1).proposed_ruleset, "story");
+        if (data.decision === "switch") {
+          campaign.ruleset = "story";
+          campaign.rules_revision++;
+        }
+      }
+      reply.content = data.decision ? "The gate creaks open." : "Switch to No rules?";
+      reply.rolls = [];
+      reply.proposed_ruleset = data.decision ? null : "story";
+      reply.rules_revision = campaign.rules_revision;
+      history.push(player, reply);
+      return send([
+        { type: "started", model: reply.dm_model },
+        { type: "text", text: reply.content },
+        {
+          type: "rules",
+          mode: campaign.ruleset,
+          revision: campaign.rules_revision,
+          proposal: reply.proposed_ruleset,
+          text: null,
+        },
+        { type: "done" },
+      ]);
+    }
     if (data.action === "I dodge.") {
       if (history.at(-1)?.turn_id !== data.turn) {
         history.push(player, {
@@ -239,6 +292,34 @@ try {
   await button("Coastal mystery").click();
   assert.match(await editor.inputValue(), /Saltwatch/);
   await editor.fill("I climb the sea wall and haul my guide up after me.");
+  const picker = page.getByRole("button", { name: /^RPG ruleset/ });
+  const selectMode = async (name) => {
+    await button(name).click();
+    await button(name).and(page.locator('[aria-pressed="true"]')).waitFor();
+  };
+  const ruleText = page.getByRole("textbox", { name: "Custom rules", exact: true });
+  const firstRule = "Stealth succeeds on a 4 or higher on a d6.";
+  const houseRule = "Restore spell slots after each floor.";
+  const houseText = page.getByRole("textbox", { name: "Open d20 house rules", exact: true });
+  const startButton = button("Open d20");
+  await startButton.press("Enter");
+  await button("Edit Open d20 house rules").click();
+  await houseText.fill(houseRule);
+  await button("Save rules").click();
+  await selectMode("Custom rules");
+  await selectMode("DM suggests");
+  await snap("grouped-rules");
+  await button("Edit Custom rules").click();
+  await ruleText.fill(firstRule);
+  await button("Save rules").click();
+  await button("Edit Custom rules").waitFor();
+  await page.keyboard.press("Escape");
+  const draftMode = button("Custom · DM suggests");
+  await draftMode.waitFor();
+  assert.ok(await draftMode.evaluate((el) => el === document.activeElement));
+  await draftMode.click();
+  assert.equal(await button("DM suggests").getAttribute("aria-pressed"), "true");
+  await button("Close settings").click();
   await settings.click();
   await page.getByText("$0.00", { exact: true }).waitFor();
   await page.getByText(/Example cost per turn/).waitFor();
@@ -257,10 +338,18 @@ try {
   await page.keyboard.press("Escape");
   assert.match(await editor.inputValue(), /sea wall/);
   await editor.press("Enter");
+  await page.getByText("Lost creation response.", { exact: true }).waitFor();
+  await draftMode.waitFor();
+  assert.match(await editor.inputValue(), /sea wall/);
+  await editor.press("Enter");
   await page.getByText(/she mouths/).waitFor();
+  assert.equal(games.length, 1);
   await page.getByRole("heading", { name: "The Saltwatch Wall" }).waitFor();
   await announcement.waitFor({ state: "attached" });
   assert.equal(games[0].dm_model, "gpt-6.1-terra");
+  assert.equal(games[0].ruleset, "suggest");
+  assert.equal(games[0].custom_rules, firstRule);
+  assert.equal(preference, "d20");
   await snap("conversation");
   assert.equal(costReads, 0);
   await settings.click();
@@ -316,6 +405,9 @@ try {
   assert.equal(await announcement.count(), 0);
   await settings.click();
   await page.getByText(/Partial total/).waitFor();
+  await picker.click();
+  assert.equal(await button("No rules").isDisabled(), true);
+  await button("Back to campaign settings").click();
   const initialReads = costReads;
   await page.waitForResponse((r) => r.url().endsWith("/cost") && costReads > initialReads);
   await radio("GPT-6.3 Astra").check();
@@ -421,16 +513,95 @@ try {
   await button("New campaign").click();
   await button("Tavern intrigue").waitFor();
   await editor.fill("I step into the tavern.");
+  const beforeCopy = calls;
+  await startButton.click();
+  await selectMode("Custom rules");
+  await selectMode("DM decides");
+  await button("Edit Custom rules").click();
+  const source = page.getByLabel("Copy from campaign");
+  await ruleText.fill("Bring a lantern.");
+  missingSource = true;
+  await source.selectOption(games[0].id);
+  await page.getByText(/Couldn’t load these rules/).waitFor();
+  assert.equal(await ruleText.inputValue(), "Bring a lantern.");
+  missingSource = false;
+  await source.selectOption("");
+  await source.selectOption(games[0].id);
+  await page.getByText(firstRule, { exact: true }).waitFor();
+  await snap("copy-rules-mobile");
+  await ruleText.fill("a".repeat(4000));
+  assert.ok(await button("Add to draft").isDisabled());
+  await ruleText.fill("Bring a lantern.");
+  await button("Add to draft").click();
+  assert.equal(await ruleText.inputValue(), "Bring a lantern.\n" + firstRule);
+  await button("Discard").click();
+  await button("Edit Custom rules").click();
+  assert.equal(await ruleText.inputValue(), "");
+  await source.selectOption(games[0].id);
+  await button("Add to draft").click();
+  const laterRule = firstRule.replace("4", "5");
+  await ruleText.fill(laterRule);
+  await button("Save rules").click();
+  await button("Close settings").click();
+  assert.equal(calls, beforeCopy);
+  assert.equal(await editor.inputValue(), "I step into the tavern.");
   await button("Send message").click();
   await page.getByText(/she mouths/).waitFor();
   assert.equal(games[0].dm_model, "gpt-6-luna");
+  assert.equal(games[0].custom_rules, laterRule);
+  assert.equal(games[1].custom_rules, firstRule);
   assert.equal(games[1].dm_model, "gpt-6.2-sol");
   await page.reload();
   await settings.click();
   await page.getByText("No cost data for past requests.").waitFor();
   await page.getByText("$0.05/turn", { exact: true }).waitFor();
   assert.ok(await radio("GPT-6 Luna").isChecked());
+  await picker.click();
+  assert.equal(await button("DM decides").getAttribute("aria-pressed"), "true");
+  await button("Edit Open d20 house rules").click();
+  assert.equal(await houseText.inputValue(), "");
+  await source.selectOption(games[1].id);
+  await button("Add to draft").click();
+  assert.equal(await houseText.inputValue(), houseRule);
+  await button("Save rules").click();
+  await button("Edit Custom rules").click();
+  await ruleText.fill("My draft");
+  games[0].rules_revision++;
+  games[0].custom_rules = "New rule from another tab";
+  await button("Save rules").click();
+  await page.getByText("New rule from another tab", { exact: true }).waitFor();
+  assert.equal(await ruleText.inputValue(), "My draft");
+  assert.ok(await button("Save rules").isDisabled());
+  await button("Keep my draft").click();
+  await button("Save rules").click();
+  await button("Edit Custom rules").waitFor();
+  assert.equal(games[0].custom_rules, "My draft");
+  await selectMode("Open d20");
+  await selectMode("Account default");
+  await selectMode("Custom rules");
+  await selectMode("DM suggests");
   await button("Close settings").click();
+  assert.equal(preference, "suggest");
+  assert.equal(games[0].ruleset, "d20");
+  const conflictPitch = "Give me a mystery without stats.";
+  await editor.fill(conflictPitch);
+  await button("Send message").click();
+  await button("Keep Open d20 and continue").click();
+  await page.getByText("The gate creaks open.", { exact: true }).waitFor();
+  assert.equal(games[0].ruleset, "d20");
+  await editor.fill(conflictPitch);
+  await button("Send message").click();
+  const accept = button("Switch to No rules and continue");
+  await accept.waitFor();
+  await page.reload();
+  await accept.waitFor();
+  await snap("switch-rules-mobile");
+  await accept.click();
+  await page.getByText("The gate creaks open.", { exact: true }).nth(1).waitFor();
+  assert.equal(games[0].ruleset, "story");
+  assert.equal(games[0].house_rules, houseRule);
+  assert.equal(await accept.count(), 0);
+  assert.equal(games[0].custom_rules, "My draft");
   await editor.fill("I listen closely.");
   const currentGame = games[0].id;
   const currentName = games[0].title;
@@ -489,7 +660,20 @@ try {
   assert.equal(new URL(page.url()).hash, "");
   assert.equal(await editor.inputValue(), "");
   assert.equal(logs.size, 0);
+  await draftMode.waitFor();
+  preferenceFailed = true;
   await page.reload();
+  await editor.fill("An unsent adventure.");
+  await button("Choose rules").click();
+  assert.ok(await button("Send message").isDisabled());
+  await page.setViewportSize({ width: 320, height: 660 });
+  await snap("rules-preference-failure");
+  preferenceFailed = false;
+  await button("retry").click();
+  await button("DM suggests").waitFor();
+  await button("Close settings").click();
+  await draftMode.waitFor();
+  assert.equal(await editor.inputValue(), "An unsent adventure.");
   await button("Tavern intrigue").waitFor();
   await button("Open campaigns").click();
   await page.getByRole("dialog").getByText("Your adventures will appear here.").waitFor();
@@ -498,7 +682,7 @@ try {
   assert.equal(games.length, 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Passed sign-in, model choices, campaign costs, live refresh, cost log, failed save, automatic title, interruption, reload, retry, mid-turn switch, independent campaigns, rename, cancel, delete, mobile navigation and sign-out",
+    "Passed sign-in, ruleset preferences, campaign overrides, copy and edit, conflict recovery, switch confirmations, model choices, campaign costs, live refresh, cost log, failed save, automatic title, interruption, reload, retry, mid-turn model switch, independent campaigns, rename, cancel, delete, mobile navigation and sign-out",
   );
 } catch (error) {
   await page

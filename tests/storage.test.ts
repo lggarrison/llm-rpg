@@ -4,20 +4,20 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
-test("private transcripts, exclusive turns, durable dice and safe retries", async () => {
-  const db = new PGlite();
-  const owner = randomUUID(),
-    other = randomUUID(),
-    game = randomUUID(),
-    turn = randomUUID();
+async function setup(db: PGlite, owner: string, other: string, beforeUpgrade = "") {
   const migrations = (await readdir("supabase/migrations"))
     .filter((f) => f.endsWith(".sql"))
     .sort();
   const sql = (
-    await Promise.all(migrations.map((f) => readFile("supabase/migrations/" + f, "utf8")))
+    await Promise.all(
+      migrations.map(
+        async (f) =>
+          (f.endsWith("_campaign_rules.sql") ? beforeUpgrade : "") +
+          (await readFile("supabase/migrations/" + f, "utf8")),
+      ),
+    )
   ).join("\n");
-  try {
-    await db.exec(`
+  await db.exec(`
       create role authenticated;
       create role anon;
       create schema auth;
@@ -29,8 +29,18 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
       ${sql}
       set role authenticated;
       set app.uid = '${owner}';
-      insert into public.campaigns(id,title) values ('${game}', 'Saltwatch');
     `);
+}
+
+test("private transcripts, exclusive turns, durable dice and safe retries", async () => {
+  const db = new PGlite();
+  const owner = randomUUID(),
+    other = randomUUID(),
+    game = randomUUID(),
+    turn = randomUUID();
+  try {
+    await setup(db, owner, other);
+    await db.exec(`insert into public.campaigns(id,title) values ('${game}', 'Saltwatch');`);
     const cost = async (id = game) =>
       (
         await db.query<{
@@ -178,6 +188,163 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
     assert.equal(
       (await db.query("select * from ai_usage where campaign_id is null")).rows.length,
       1005,
+    );
+  } finally {
+    await db.close();
+  }
+});
+
+test("rules upgrade, private choices, atomic switching and staged edits across retries", async () => {
+  const db = new PGlite();
+  const owner = randomUUID(),
+    other = randomUUID(),
+    game = randomUUID(),
+    old = randomUUID();
+  try {
+    await setup(
+      db,
+      owner,
+      other,
+      `
+     set role authenticated;
+     set app.uid='${owner}';
+     insert into campaigns(id,title) values ('${game}','The Copper Gate');
+     select mistlock_begin('${game}','${old}','Explore','${randomUUID()}',null);
+     update messages set rolls='[{"values":[4]}]',started_at='epoch' where status='pending';
+     reset role;
+   `,
+    );
+    const first = async (sql: string) => (await db.query<Record<string, unknown>>(sql)).rows[0];
+    const settings = () =>
+      first("select ruleset,rules_revision,house_rules,custom_rules,recover_rules from campaigns");
+    const pending = () =>
+      first(
+        "select ruleset,rules_revision,active_rules,recover_rules,rule_draft,rolls from messages where status='pending'",
+      );
+    let previous = old;
+    let turn = old;
+    const begin = async (revision: number, choice: string | null = null, id = turn) =>
+      (
+        await db.query<{ state: string }>(
+          "select mistlock_begin($1,$2,'Continue',$3,$4,$5,$6) as state",
+          [game, id, randomUUID(), previous, revision, choice],
+        )
+      ).rows[0].state;
+    const finish = async (proposal: string | null = null) => {
+      await db.query(
+        "update messages set content='The gate opens',proposed_ruleset=$1,attempt=null,status='complete' where status='pending'",
+        [proposal],
+      );
+      previous = turn;
+      turn = randomUUID();
+    };
+    const updatePreference = (mode: string) =>
+      db.query(
+        "insert into player_preferences(default_ruleset) values ($1) on conflict(owner_id) do update set default_ruleset=excluded.default_ruleset",
+        [mode],
+      );
+    await updatePreference("story");
+    await updatePreference("dm");
+    assert.deepEqual(await first("select default_ruleset from player_preferences"), {
+      default_ruleset: "dm",
+    });
+    assert.deepEqual(await settings(), {
+      ruleset: "d20",
+      rules_revision: 0,
+      house_rules: "",
+      custom_rules: "",
+      recover_rules: true,
+    });
+    assert.equal(await begin(0), "ready");
+    assert.deepEqual(await pending(), {
+      ruleset: null,
+      rules_revision: null,
+      active_rules: null,
+      recover_rules: false,
+      rule_draft: null,
+      rolls: [{ values: [4] }],
+    });
+    await finish();
+    await db.exec("update campaigns set ruleset='dm',house_rules='Keep my edit.'");
+    assert.equal(await begin(0), "stale");
+    assert.equal(await begin(1), "ready");
+    assert.deepEqual(await pending(), {
+      ruleset: "dm",
+      rules_revision: 1,
+      active_rules: "",
+      recover_rules: false,
+      rule_draft: null,
+      rolls: [],
+    });
+    await db.exec(
+      `update messages set rule_draft='Sneak on 4+',rolls='[{"values":[4],"adjudication":"4+"}]',started_at='epoch' where status='pending'`,
+    );
+    await assert.rejects(db.exec("update campaigns set ruleset='story'"), /Finish this turn/);
+    await assert.rejects(db.exec("update campaigns set custom_rules='5+'"), /Finish this turn/);
+    assert.equal((await settings()).custom_rules, "");
+    assert.equal(await begin(1), "ready");
+    assert.deepEqual(await pending(), {
+      ruleset: "dm",
+      rules_revision: 1,
+      active_rules: "",
+      recover_rules: false,
+      rule_draft: "Sneak on 4+",
+      rolls: [{ values: [4], adjudication: "4+" }],
+    });
+    await finish();
+    assert.equal(await begin(1, null, previous), "complete");
+    assert.deepEqual(await settings(), {
+      ruleset: "dm",
+      rules_revision: 2,
+      house_rules: "Keep my edit.",
+      custom_rules: "Sneak on 4+",
+      recover_rules: true,
+    });
+    await db.exec("update campaigns set ruleset='d20'");
+    assert.equal(await begin(3), "ready");
+    assert.equal((await pending()).recover_rules, true);
+    assert.equal((await pending()).active_rules, "Keep my edit.");
+    await db.exec(
+      "update messages set rule_draft='Keep my edit. Recover at camp.' where status='pending'",
+    );
+    await finish();
+    assert.equal((await settings()).recover_rules, false);
+    await db.exec("update campaigns set house_rules=''");
+    assert.equal(await begin(5), "ready");
+    assert.equal((await pending()).recover_rules, false);
+    await finish("story");
+    assert.equal(await begin(5, "keep"), "ready");
+    assert.equal((await pending()).ruleset, "d20");
+    assert.equal(await begin(5, "switch", randomUUID()), "stale");
+    await finish("story");
+    await db.exec("update campaigns set house_rules='Edited'");
+    assert.equal(await begin(6, "switch"), "stale");
+    assert.equal(await begin(6), "ready");
+    await finish("story");
+    assert.equal(await begin(6, "switch"), "ready");
+    assert.equal((await pending()).active_rules, "");
+    await assert.rejects(
+      db.exec(`update messages set rolls='[{"values":[1]}]' where status='pending'`),
+      /story_only/,
+    );
+    await finish();
+    assert.equal(await begin(6, "switch", previous), "complete");
+    assert.equal(await begin(7, "switch"), "stale");
+    assert.deepEqual(await settings(), {
+      ruleset: "story",
+      rules_revision: 7,
+      house_rules: "Edited",
+      custom_rules: "Sneak on 4+",
+      recover_rules: false,
+    });
+    await db.exec(`set app.uid='${other}'`);
+    assert.equal(await first("select * from player_preferences"), undefined);
+    assert.equal(await settings(), undefined);
+    assert.equal(await begin(7), "missing");
+    await updatePreference("player");
+    await assert.rejects(
+      db.exec(`insert into player_preferences(owner_id) values ('${owner}')`),
+      /row-level security/,
     );
   } finally {
     await db.close();

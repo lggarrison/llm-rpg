@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
+  ChevronDown,
   Compass,
   Flame,
   Menu,
@@ -15,6 +17,8 @@ import { api, explain, readTurn, request, RequestError } from "@/lib/client";
 import { idPattern, maxAction, titleFrom, type Campaign, type Message } from "@/lib/types";
 import { defaultModel, type Model } from "@/lib/models";
 import { CampaignSettings } from "./campaign-settings";
+import { useRules, loadRules } from "./use-rules";
+import { modeLabel, type RuleSettings, type Decision } from "@/lib/rules";
 import type { ManageCampaign } from "./campaign-actions";
 import { Button } from "./ui/button";
 import { Sidebar } from "./sidebar";
@@ -57,6 +61,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const [collapsed, setCollapsed] = useState(false);
   const [away, setAway] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [panel, setPanel] = useState<"main" | "rules" | null>(null);
   const newCampaign = useRef<string | null>(null);
   const stick = useRef(true);
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -67,6 +72,20 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const draftKey = active || "new";
   const campaign = library.find((c) => c.id === active);
   const title = campaign?.title || "New campaign";
+  const rules = useRules(
+    active,
+    !!busy || pending,
+    async () => {
+      if (active) await refresh(active);
+    },
+    onExit,
+  );
+  const saving = !!savingModel || rules.saving;
+  const proposal =
+    end?.status === "complete" &&
+    end.rules_revision === rules.settings.rules_revision &&
+    end.proposed_ruleset;
+  const ruleButton = useRef<HTMLButtonElement>(null);
 
   function changeCampaign(id: string, changes: Partial<Campaign>) {
     setLibrary((old) => old.map((c) => (c.id === id ? { ...c, ...changes } : c)));
@@ -141,9 +160,21 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     setDraft(drafts.current.get(key)?.text ?? "");
   }, []);
 
+  async function refresh(id: string) {
+    const [messages, settings] = await Promise.all([
+      api<Message[]>("campaigns/" + id),
+      loadRules(id),
+    ]);
+    rules.setSaved(settings);
+    restoreDraft(id, messages);
+    setLog(messages);
+    return messages;
+  }
+
   const enter = useCallback(
     async (id: string | null, list?: Campaign[]) => {
       setDrawer(false);
+      setPanel(null);
       setAnnouncement("");
       setSettingsError("");
       setBusy("loading");
@@ -153,9 +184,11 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         const campaigns = list ?? (await api<Campaign[]>("campaigns"));
         setLibrary(campaigns);
         const current = id && campaigns.some((c) => c.id === id) ? id : null;
-        const messages = current ? await api<Message[]>("campaigns/" + current) : [];
+        const [messages, settings] = current
+          ? await Promise.all([api<Message[]>("campaigns/" + current), loadRules(current)])
+          : [[], null];
+        if (settings) rules.setSaved(settings);
         setActive(current);
-        newCampaign.current = null;
         history.replaceState(null, "", current ? "#" + current : location.pathname);
         setLog(messages);
         restoreDraft(current || "new", messages);
@@ -182,13 +215,21 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     load();
   }, []);
 
-  async function send() {
-    if (busy || savingModel || (!pending && !draft.trim())) return;
-    const action = pending ? log.at(-2)!.content : draft.trim();
-    const unconfirmed = drafts.current.get(draftKey)?.turn;
+  async function send(decision?: Decision) {
+    if (busy || saving || !rules.ready || (decision ? !proposal : !pending && !draft.trim()))
+      return;
+    const action = pending
+      ? log.at(-2)!.content
+      : decision === "switch" && proposal
+        ? "Switch to " + modeLabel(proposal) + " and continue"
+        : decision === "keep"
+          ? "Keep " + modeLabel(rules.settings.ruleset) + " and continue"
+          : draft.trim();
+    const unconfirmed = !decision ? drafts.current.get(draftKey)?.turn : undefined;
     const turn = pending ? end!.turn_id : (unconfirmed ?? crypto.randomUUID());
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
     let game = active;
+    let revision = rules.settings.rules_revision;
     let accepted = false;
     setAnnouncement("");
     setProblem("");
@@ -199,11 +240,17 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     try {
       if (!game) {
         newCampaign.current ??= crypto.randomUUID();
-        const saved = await api<Campaign>("campaigns", {
+        const saved = await api<Campaign & RuleSettings>("campaigns", {
+          ...rules.settings,
           id: newCampaign.current,
           title: titleFrom(action),
           dm_model: draftModel,
         });
+        newCampaign.current = null;
+        const { ruleset, rules_revision, house_rules, custom_rules } = saved;
+        rules.setSaved({ ruleset, rules_revision, house_rules, custom_rules });
+        rules.clearDraft();
+        revision = rules_revision;
         setActive(saved.id);
         setDraftModel(defaultModel);
         game = saved.id;
@@ -232,7 +279,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         ...old.filter((c) => c.id === game),
         ...old.filter((c) => c.id !== game),
       ]);
-      if (!pending) {
+      if (!pending && !decision) {
         drafts.current.delete(draftKey);
         // Keep the submission and its id until the server accepts it. A
         // connection loss can hide a successful reservation from this tab.
@@ -240,7 +287,13 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         setDraft("");
       }
       display();
-      const res = await request(path, { turn, previous, action });
+      const res = await request(path, {
+        turn,
+        previous,
+        action,
+        rules_revision: revision,
+        decision,
+      });
       accepted = true;
       if (drafts.current.get(campaignId)?.turn === turn) drafts.current.delete(campaignId);
       const result = await readTurn(
@@ -248,10 +301,23 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         (event) => {
           if (event.type === "started") {
             reply = { ...reply, dm_model: event.model };
+            if (event.mode && event.revision !== undefined) {
+              const { mode, revision } = event;
+              rules.setSaved((old) => ({ ...old, ruleset: mode, rules_revision: revision }));
+            }
             setClaiming(false);
           }
           if (event.type === "text") reply = { ...reply, content: reply.content + event.text };
           if (event.type === "roll") reply = { ...reply, rolls: [...reply.rolls, event.roll] };
+          if (event.type === "rules") {
+            rules.committed(event);
+            reply = {
+              ...reply,
+              ruleset: event.mode,
+              rules_revision: event.revision,
+              proposed_ruleset: event.proposal,
+            };
+          }
           display();
         },
         // A late title event can arrive after the player has already renamed the campaign.
@@ -264,8 +330,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
       // An earlier attempt may have saved dice before its response reached us.
       // The retry uses those dice without streaming new roll events.
       if (result === "reload" || pending || unconfirmed) {
-        const saved = await api<Message[]>(path);
-        setLog(saved);
+        const saved = await refresh(campaignId);
         reply = saved.find((m) => m.role === "assistant" && m.turn_id === turn) ?? reply;
       } else {
         reply = { ...reply, status: "complete" };
@@ -281,9 +346,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
       }
       if (game && e instanceof RequestError && e.status === 409) {
         try {
-          const latest = await api<Message[]>("campaigns/" + game);
-          restoreDraft(game, latest);
-          setLog(latest);
+          await refresh(game);
         } catch {
           /* Keep the current draft or pending turn for another retry. */
         }
@@ -331,7 +394,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
       ) : pending && !busy ? (
         <div className="retry">
           {!problem && <p>This turn didn’t finish.</p>}
-          <Button variant="outline" onClick={send} disabled={!!savingModel}>
+          <Button variant="outline" onClick={() => void send()} disabled={saving}>
             <RotateCcw size={16} />
             Retry turn
           </Button>
@@ -375,7 +438,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             type="submit"
             size="icon"
             className="send"
-            disabled={!!busy || !!savingModel || !draft.trim()}
+            disabled={!!busy || saving || !rules.ready || !draft.trim()}
             aria-label="Send message"
           >
             <ArrowUp size={21} />
@@ -393,7 +456,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         email={email}
         drawer={drawer}
         onDrawer={setDrawer}
-        disabled={!!busy || !!savingModel}
+        disabled={!!busy || saving}
         onManage={manageCampaign}
         onSelect={(id) => {
           void enter(id, library);
@@ -432,13 +495,18 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             size="icon"
             variant="ghost"
             aria-label="New campaign"
-            disabled={!!busy || !!savingModel}
+            disabled={!!busy || saving}
             onClick={() => void enter(null, library)}
           >
             <SquarePen size={19} />
           </Button>
           <CampaignSettings
             key={draftKey}
+            panel={panel}
+            setPanel={setPanel}
+            ruleButton={ruleButton}
+            rules={rules}
+            campaigns={library}
             campaignId={active}
             costVersion={costVersion}
             model={savingModel ?? campaign?.dm_model ?? draftModel}
@@ -454,6 +522,23 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             <Crest />
             <h2>Where does your story begin?</h2>
             <p>Tell me about your hero, a world you want to explore, or just a feeling.</p>
+            <Button
+              ref={ruleButton}
+              variant="ghost"
+              size="sm"
+              className="mt-3 text-primary"
+              aria-haspopup="dialog"
+              aria-expanded={panel === "rules"}
+              onClick={() => setPanel("rules")}
+            >
+              <BookOpen size={16} />
+              {rules.ready
+                ? modeLabel(rules.settings.ruleset)
+                : rules.preference === null
+                  ? "Choose rules"
+                  : "Loading rules…"}
+              <ChevronDown size={14} />
+            </Button>
             {composer}
             <div className="ideas">
               {starts.map(({ title, icon: Icon, text }) => (
@@ -495,6 +580,20 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
                     writing={m.status === "pending" && busy === "sending"}
                   />
                 ))}
+                {proposal && (
+                  <div className="flex flex-wrap gap-2 pb-4">
+                    <Button disabled={!!busy || saving} onClick={() => void send("switch")}>
+                      Switch to {modeLabel(proposal)} and continue
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={!!busy || saving}
+                      onClick={() => void send("keep")}
+                    >
+                      Keep {modeLabel(rules.settings.ruleset)} and continue
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
             <div className="dock">
