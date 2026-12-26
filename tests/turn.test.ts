@@ -1012,6 +1012,79 @@ test("an outstanding reaction in a separate paragraph takes precedence over NPC 
     delta,
   );
 });
+
+test("a potion reaching an unconscious hero's lips needs its healing roll before play resumes", async () => {
+  const pause =
+    "**Round 2** You fall unconscious at 0/12 HP. One failed death save.\n\nThe keeper uncorks the potion and tips it between your lips.";
+  const decision = "You wake at 7/12 HP. It is your turn.";
+  const memory = { data: "{}", actors: ["Keeper"], lookup: async () => assert.fail() };
+  const result = await narrate(
+    { ...options, memory },
+    dm(
+      [{ ...text, delta: pause }, complete([])],
+      [complete([call])],
+      [{ ...text, delta: decision }, complete([])],
+    ),
+  );
+  assert.equal(result, pause + "\n\n" + decision);
+  for (const delta of [
+    pause + "\n\n" + decision,
+    pause + " Do you spend inspiration?",
+    "The keeper falls unconscious at 0/12 HP. You administer a potion.",
+  ]) {
+    assert.equal(
+      await narrate({ ...options, memory }, dm([{ ...text, delta }, complete([])])),
+      delta,
+    );
+  }
+});
+test("a ninth tool batch gets a closing narration without repeating saved dice", async () => {
+  const batches = Array.from({ length: 9 }, (_, i) => [
+    complete([{ ...call, call_id: "roll-" + i }]),
+  ]);
+  const saves: number[] = [];
+  const requests: Payload[] = [];
+  const delta = "You are stable but unconscious. Combat continues.";
+  const result = await narrate(
+    {
+      ...options,
+      saveRolls: async (rolls) => {
+        saves.push(rolls.length);
+      },
+      onEnding: () => assert.fail(),
+    },
+    inspecting((p) => requests.push(p), ...batches, [{ ...text, delta }, complete([])]),
+  );
+  assert.equal(result, delta);
+  assert.deepEqual(saves, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(
+    requests.at(-1)?.tools.map((t) => t.name),
+    ["end_campaign"],
+  );
+  assert.equal(requests.at(-1)?.input.filter((i) => i.output).length, 9);
+});
+test("a batched roll at the 16-roll boundary keeps the accepted dice and finishes", async () => {
+  const calls = Array.from({ length: 17 }, (_, i) => ({ ...call, call_id: "roll-" + i }));
+  let count = 0;
+  const reqs: Payload[] = [];
+  const result = await narrate(
+    {
+      ...options,
+      saveRolls: async (rolls) => {
+        count = rolls.length;
+      },
+    },
+    inspecting(
+      (p) => reqs.push(p),
+      [complete(calls)],
+      [{ ...text, delta: "Combat continues." }, complete([])],
+    ),
+  );
+  assert.equal(result, "Combat continues.");
+  assert.equal(count, 16);
+  assert.ok(!reqs.at(-1)?.tools.some((t) => t.name === "roll_dice"));
+  assert.equal(reqs.at(-1)?.input.filter((i) => i.output).length, 17);
+});
 test("conditional dice access still waits for the player to supply the modifier", async () => {
   for (const delta of [
     "I can't use the dice roller until you give me your attack modifier. What is it?",

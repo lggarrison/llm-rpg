@@ -327,7 +327,20 @@ export async function narrate(
   let prose = partial;
   let nextParagraph = false;
   // Tool requests and narration belong to the same player turn.
-  for (let round = 0; round < 9; round++) {
+  const toolRounds = 9;
+  const rollLimit = 16;
+  for (let round = 0; round <= toolRounds; round++) {
+    // Leave room to narrate the last batch of results. A closing request
+    // may report a confirmed ending, but cannot start another tool cycle.
+    const closing = round === toolRounds || rolls.length >= rollLimit;
+    if (closing) {
+      if (!rolls.length || rollRequired) break;
+      input.push({
+        role: "developer",
+        content:
+          "Close this reply now. Resolve only the recorded results without repeating events or inventing rolls. Use end_campaign if final death is established. If combat needs another forced roll or NPC action before a player decision, describe exactly what is pending and finish with the separate line 'Combat continues.' Do not choose a player action.",
+      });
+    }
     signal.throwIfAborted();
     const tools: FunctionTool[] = [];
     if (
@@ -357,6 +370,7 @@ export async function narrate(
       if (!rules || rules.mode === "d20" || (draft ?? rules.text).trim())
         tools.push(diceTool(legacy));
     }
+    if (closing) tools.length = 0;
     const required: boolean = review || rollRequired;
     const canEnd = !!(onEnding && rules && !required && !rejectedEdit);
     if (canEnd) {
@@ -564,12 +578,17 @@ export async function narrate(
               nextParagraph = !!prose;
               continue;
             }
-            if (
-              call.name !== "roll_dice" ||
-              !tools.some((tool) => tool.name === "roll_dice") ||
-              rolls.length >= 16
-            )
+            if (call.name !== "roll_dice" || !tools.some((tool) => tool.name === "roll_dice"))
               throw new Error("Dice unavailable");
+            if (rolls.length >= rollLimit) {
+              input.push({
+                type: "function_call_output",
+                call_id: call.call_id,
+                output: "No roll made. Leave this roll pending for the next exchange.",
+              });
+              next = true;
+              continue;
+            }
             if (lookingUp) {
               input.push({
                 type: "function_call_output",
@@ -601,8 +620,8 @@ export async function narrate(
           advanceCombat &&
           !rejectedEdit &&
           handoffs < 2 &&
-          round < 7 &&
-          rolls.length < 14 &&
+          round < toolRounds - 1 &&
+          rolls.length < rollLimit &&
           nonPlayerHandoff(prose.slice(roundStart), memory)
         ) {
           handoffs++;

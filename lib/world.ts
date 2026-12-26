@@ -1,3 +1,4 @@
+import { storyElapsed } from "./story-time";
 import { createHash } from "node:crypto";
 import {
   sections,
@@ -27,6 +28,8 @@ export type TurnInfo = {
   content: string;
   ruleset?: Mode | null;
   action?: string;
+  ending?: boolean;
+  successor?: boolean;
   rolls?: { reason: string }[];
   active_rules?: string | null;
   rule_draft?: string | null;
@@ -218,9 +221,50 @@ export function correct(
 
 // The DM may describe a pack together. Expand its shared initial stats once.
 // Later updates address individual IDs, including the first creature.
+const smallCounts =
+  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
+    " ",
+  );
+function countWord(n: number): string {
+  return (
+    smallCounts[n] ??
+    ["", "", "twenty", "thirty", "forty"][Math.floor(n / 10)] +
+      (n % 10 ? " " + smallCounts[n % 10] : "")
+  );
+}
+function hasHeadcount({ evidence, count, name, id, design }: Group) {
+  // “Scout 12” is a label or score, not evidence for twelve scouts.
+  const proof = normalize(evidence)
+    .replace(/[*_\x60]/g, "")
+    .replaceAll("-", " ");
+  const number = new RegExp(
+    "(?:^|\\s)(?:" + count + "|" + countWord(count) + ")\\s+([\\p{L} ]+)",
+    "u",
+  ).exec(proof);
+  if (!number) return false;
+  const species = normalize(name + " " + (design?.base ?? "") + " " + id).split(/[\s_-]+/);
+  return number[1]
+    .split(" ")
+    .slice(0, 4)
+    .some((word) =>
+      species.some(
+        (base) =>
+          base.length > 1 &&
+          [
+            base,
+            base + "s",
+            base + "es",
+            base.replace(/y$/, "ies"),
+            base.replace(/f$/, "ves"),
+            base.replace(/man$/, "men"),
+          ].includes(word),
+      ),
+    );
+}
 function individuals(groups: Group[] = []): Fact[] {
   return groups.flatMap(({ count, ...group }) => {
     check(Number.isInteger(count) && count >= 1 && count <= 40 && safeId(group.id));
+    if (!hasHeadcount({ ...group, count })) return [];
     return Array.from({ length: count }, (_, i) => ({
       ...group,
       kind: "monster",
@@ -233,9 +277,17 @@ function individuals(groups: Group[] = []): Fact[] {
 // Count a round on its first resolved action. Later turns in the same round
 // share that time even if the checker estimates six seconds again.
 function elapsed(w: World, r: Report, turn: TurnInfo) {
+  const outsideCombat = () =>
+    storyElapsed(
+      w.clock,
+      r.seconds,
+      turn.content,
+      turn.action ?? "",
+      !!r.scene && r.scene !== w.scene,
+    );
   if (turn.ruleset !== "d20") {
     if (w.combatRound) w.combatRound = 0;
-    return r.seconds;
+    return outsideCombat();
   }
   let round = r.combatRound ?? 0;
   check(Number.isInteger(round) && round >= 0 && round <= 1000);
@@ -248,7 +300,7 @@ function elapsed(w: World, r: Report, turn: TurnInfo) {
   )
     round = past || 1;
   w.combatRound = r.combatEnded ? 0 : round || past;
-  if (!round) return r.seconds;
+  if (!round) return past ? r.seconds : outsideCombat();
   const advanced = round - (round < past ? 0 : past);
   if (!advanced) return 0;
   return house && r.seconds ? r.seconds : 6 * advanced;
@@ -307,12 +359,157 @@ function repairedMove(item: RecordEntry, position: number, move: Move, prior: Wo
   );
 }
 
+// The saved ending flag is authoritative, including when a successor's
+// journal catches up. Validate every proposed change before saving it.
 export function applyTurn(
   world: World,
   turn: TurnInfo,
-  r: Report,
+  report: Report,
   sources: Reference[] = [],
 ): World {
+  if (!turn.ending && !turn.successor) return applyChanges(world, turn, report, sources);
+  return applyEnding(world, turn, report, sources);
+}
+
+function applyEnding(world: World, turn: TurnInfo, report: Report, sources: Reference[]) {
+  const final = { ...report, combatEnded: true };
+  function attempt(changes: Report) {
+    try {
+      return applyChanges(world, turn, changes, sources);
+    } catch (error) {
+      if (error instanceof Problem && error.status === 422) return null;
+      throw error;
+    }
+  }
+  let result = attempt(final);
+  const partial = !result;
+  if (!result) {
+    // A bad reference in the epilogue must not trap the book forever.
+    // Retry on fresh copies, first without custody changes, then with only
+    // the hero. Never commit half a transfer or count the last round twice.
+    const entries = final.entries.map(({ carriedBy, carriedQuantity, ...e }) => e);
+    const core = { ...final, entries, moves: [] };
+    const heroOnly = {
+      ...core,
+      scene: "",
+      groups: [],
+      entries: entries.filter((e) => e.kind === "hero").map((e) => ({ ...e, place: "" })),
+    };
+    result =
+      attempt(core) ??
+      attempt(heroOnly) ??
+      applyChanges(world, turn, { ...heroOnly, entries: [] }, sources);
+  }
+  const hero = result.entries.find((e) => e.kind === "hero");
+  if (hero) {
+    hero.deceased = true;
+    if (partial || hero.source !== turn.turn_id) hero.reviewEnding = true;
+    hero.source = turn.turn_id;
+    hero.lastSeen = result.clock;
+  }
+  return result;
+}
+
+function advanceClock(w: World, r: Report, turn: TurnInfo) {
+  const duration = elapsed(w, r, turn);
+  check(Number.isSafeInteger(w.clock + duration));
+  w.clock += duration;
+}
+
+function verifyEvidence(turn: TurnInfo) {
+  const exchange = citation(turn.content + "\n" + (turn.action ?? ""));
+  const evidence = (s: string) =>
+    check(validText(s, 350) && citation(s).trim() && exchange.includes(citation(s)));
+  return evidence;
+}
+
+const citation = (s: string) =>
+  normalize(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[*_`]/g, "");
+
+function applyInventory(world: World, w: World, turn: TurnInfo, moves: Move[]) {
+  const evidence = verifyEvidence(turn);
+  const find = (id: string) => w.entries.find((e) => e.id === id);
+  // Opening holdings exist before any outgoing moves in this exchange.
+  for (const m of moves) {
+    evidence(m.evidence);
+    const item = find(m.item);
+    check(item?.kind === "item" && (m.from || m.to) && m.from !== m.to);
+    if (m.from && !m.to && !confirmedLoss(citation(turn.content), citation(m.evidence), item.name))
+      continue;
+    const stock = (item.holdings ??= {});
+    const n = m.quantity;
+    check(
+      n === null
+        ? !m.from && m.to && !Object.hasOwn(stock, m.to)
+        : Number.isSafeInteger(n) && n > 0 && n <= 1000000,
+    );
+    if (m.to) check(holder(w, m.to));
+    if (m.from) {
+      check(holder(w, m.from) && n !== null);
+      const count = stock[m.from];
+      if (item.depleted?.includes(m.from) || (count != null && count < n)) {
+        check(repairedMove(item, turn.position, m, world));
+        if (!m.to || holder(world, m.to)) {
+          item.source = turn.turn_id;
+          continue;
+        }
+        // Remove the stale balance before crediting a newly seen holder.
+        // The explicit post-turn correction is applied below as usual.
+        balance(item, m.from, 0);
+      } else if (count != null) {
+        balance(item, m.from, count - n);
+      } else balance(item, m.from, item.unique ? 0 : null);
+    }
+    if (m.to) {
+      if (stock[m.to] !== null) balance(item, m.to, n === null ? null : (stock[m.to] ?? 0) + n);
+    }
+    item.source = turn.turn_id;
+    validateStock(w, item);
+  }
+}
+
+// An explicit remaining count is a balance, never an additional spend.
+// Leave ambiguous owners, multiple arrow types and actual moves alone.
+function recordArrows(w: World, turn: TurnInfo, moves: Move[]) {
+  if (
+    turn.ruleset !== "d20" ||
+    !turn.rolls?.some((roll) => /\b(?:longbow|shortbow|arrow)\b/i.test(roll.reason))
+  )
+    return;
+  const hero = w.entries.find((e) => e.kind === "hero");
+  if (!hero) return;
+  const arrows = w.entries.filter(
+    (e) =>
+      e.kind === "item" && /^(?:arrows?|arrows?-\d+)$/.test(e.id) && e.holdings?.[hero.id] != null,
+  );
+  if (arrows.length !== 1 || moves.some((m) => m.item === arrows[0].id)) return;
+  const stock = arrows[0];
+  const left = citation(turn.content).match(
+    /\byou (?:(?:now |still )?have|(?:hold|stand|remain|finish|end|retreat|move)\b[^.!?]{0,50}?\bwith) (\d+) arrows? (?:left|remaining)\b/,
+  );
+  const before = stock.holdings?.[hero.id];
+  if (!left || before == null || Number(left[1]) >= before) return;
+  balance(stock, hero.id, Number(left[1]));
+  stock.source = turn.turn_id;
+}
+
+function recordArrival(w: World, r: Report, turn: TurnInfo, departure: number) {
+  const find = (id: string) => w.entries.find((e) => e.id === id);
+  if (r.scene && r.scene !== w.scene) {
+    check(find(r.scene)?.kind === "place" && validText(r.observation ?? ""));
+    const last = w.visits.at(-1);
+    if (last && last.departure == null) last.departure = departure;
+    w.scene = r.scene;
+    w.visits.push({
+      source: turn.turn_id,
+      place: r.scene,
+      arrival: w.clock,
+      observation: r.observation || find(r.scene)!.detail,
+    });
+  }
+}
+
+function applyChanges(world: World, turn: TurnInfo, r: Report, sources: Reference[] = []): World {
   const w = structuredClone(world);
   check(
     r &&
@@ -322,14 +519,8 @@ export function applyTurn(
       r.seconds >= 0 &&
       r.seconds <= 315360000,
   );
-  const duration = elapsed(w, r, turn);
-  check(Number.isSafeInteger(w.clock + duration));
-  w.clock += duration;
-  const citation = (s: string) =>
-    normalize(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[*_`]/g, "");
-  const exchange = citation(turn.content + "\n" + (turn.action ?? ""));
-  const evidence = (s: string) =>
-    check(validText(s, 350) && citation(s).trim() && exchange.includes(citation(s)));
+  advanceClock(w, r, turn);
+  const evidence = verifyEvidence(turn);
   const find = (id: string) => w.entries.find((x) => x.id === id);
   const gear: Move[] = [];
   const spawned = individuals(r.groups);
@@ -409,55 +600,10 @@ export function applyTurn(
     e.lastSeen = w.clock;
   }
   for (const e of w.entries) if (e.place) check(find(e.place)?.kind === "place");
-  // Opening holdings exist before any outgoing moves in this exchange.
-  for (const m of [...gear, ...r.moves]) {
-    evidence(m.evidence);
-    const item = find(m.item);
-    check(item?.kind === "item" && (m.from || m.to) && m.from !== m.to);
-    if (m.from && !m.to && !confirmedLoss(citation(turn.content), citation(m.evidence), item.name))
-      continue;
-    const stock = (item.holdings ??= {});
-    const n = m.quantity;
-    check(
-      n === null
-        ? !m.from && m.to && !Object.hasOwn(stock, m.to)
-        : Number.isSafeInteger(n) && n > 0 && n <= 1000000,
-    );
-    if (m.to) check(holder(w, m.to));
-    if (m.from) {
-      check(holder(w, m.from) && n !== null);
-      const count = stock[m.from];
-      if (item.depleted?.includes(m.from) || (count != null && count < n)) {
-        check(repairedMove(item, turn.position, m, world));
-        if (!m.to || holder(world, m.to)) {
-          item.source = turn.turn_id;
-          continue;
-        }
-        // Remove the stale balance before crediting a newly seen holder.
-        // The explicit post-turn correction is applied below as usual.
-        balance(item, m.from, 0);
-      } else if (count != null) {
-        balance(item, m.from, count - n);
-      } else balance(item, m.from, item.unique ? 0 : null);
-    }
-    if (m.to) {
-      if (stock[m.to] !== null) balance(item, m.to, n === null ? null : (stock[m.to] ?? 0) + n);
-    }
-    item.source = turn.turn_id;
-    validateStock(w, item);
-  }
-  if (r.scene && r.scene !== w.scene) {
-    check(find(r.scene)?.kind === "place" && validText(r.observation ?? ""));
-    const last = w.visits.at(-1);
-    if (last && last.departure == null) last.departure = world.clock;
-    w.scene = r.scene;
-    w.visits.push({
-      source: turn.turn_id,
-      place: r.scene,
-      arrival: w.clock,
-      observation: r.observation || find(r.scene)!.detail,
-    });
-  }
+  const moves = [...gear, ...r.moves];
+  applyInventory(world, w, turn, moves);
+  recordArrows(w, turn, moves);
+  recordArrival(w, r, turn, world.clock);
   for (const e of w.entries) {
     if (e.corrections) {
       for (const c of e.corrections) if (c.at <= turn.position) patch(e, c.fields);

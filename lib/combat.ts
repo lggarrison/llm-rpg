@@ -23,6 +23,28 @@ export function nonPlayerHandoff(text: string, { actors = [], hero }: Combatants
     )
   )
     return false;
+  // Resolve a forced save or a potion already being administered. An NPC's
+  // wound or the mention of a potion by itself cannot advance the player.
+  if (/\bcombat continues[.!]?$/.test(clean)) return true;
+  const helpless =
+    /\byou (?:(?:are|remain|fall|lie|drop|go|are still) (?:stable (?:but |and )?)?unconscious|are (?:down|stable) at 0)|\byou['’]re (?:still )?(?:unconscious|stable but unconscious)|\byour (?:\w+ )?death save\b/.test(
+      clean,
+    );
+  const aid =
+    /\b(?:tips?|pours?|administers?|feeds?|gives?|presses?)\b[^.!?]*\b(?:your lips|your mouth|your throat|you (?:a |the |her |his )?(?:healing )?potion|potion to you)\b[^.!?]*[.!]?$/.test(
+      clean,
+    );
+  const awake =
+    /\b(?:you (?:wake|awaken|regain consciousness|come to)|your turn|you['’]re awake|your (?:death )?saves? (?:are )?(?:cleared|reset)|you can (?:stand|act|move))\b/.test(
+      clean,
+    );
+  if (
+    helpless &&
+    !awake &&
+    (aid ||
+      /\b(?:stable (?:but|and) unconscious|still unconscious|remain unconscious)\b/.test(clean))
+  )
+    return true;
   const last = clean.split(/\n\s*\n/).at(-1) ?? "";
   if (
     /\b(?:your turn|you(?:'re|’re| are)? (?:act(?:ing)? |up )?next|your (?:reaction|bonus action)|you (?:can|may|still have)|before|pause|paused|waiting for you)\b/.test(

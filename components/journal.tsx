@@ -493,6 +493,13 @@ function Details({
   return (
     <div className="space-y-2 leading-relaxed [overflow-wrap:anywhere]">
       <h3 className="pr-9 font-serif text-xl text-primary">{e.name}</h3>
+      {e.deceased && <p className="font-medium text-primary">Deceased</p>}
+      {e.reviewEnding && (
+        <p className="text-sm text-primary">
+          Some final details could not be verified. Compare the last turn with the recorded stats
+          and inventory.
+        </p>
+      )}
       {e.detail && <p className="whitespace-pre-wrap">{e.detail}</p>}
       {e.stats && (
         <p className="whitespace-pre-wrap rounded-lg bg-muted p-2.5 text-sm tabular-nums">

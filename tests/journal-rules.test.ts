@@ -115,3 +115,59 @@ test("database decimal strings add numerically across checks and export as price
   );
   assert.match(costCSV([row, extra]), /0\.003000000,0\.006000000\r\n$/);
 });
+
+test("an empty check on an explicit opening sheet gets one focused, metered retry", async () => {
+  const { checkExchange } = await import("../lib/journal-check");
+  const { default: OpenAI } = await import("openai");
+  const empty = { entries: [], moves: [], seconds: 0 };
+  const hero = { id: "hero", kind: "hero", name: "Vale", stats: "12/12 HP", evidence: "I am Vale" };
+  let calls = 0,
+    charges = 0;
+  const job = {
+    world: { clock: 0, entries: [], visits: [] },
+    reply: {
+      turn_id: "first",
+      position: 1,
+      ruleset: "d20" as const,
+      content: "At 8:45, you are at the inn.",
+    },
+    action: "I am Vale. I have 12/12 HP and a shield.",
+    revision: 0,
+    token: "claim",
+    sources: [],
+  };
+  const client = new OpenAI({
+    apiKey: "test",
+    maxRetries: 0,
+    fetch: async (_url, init) => {
+      calls++;
+      const request = JSON.parse(String(init?.body));
+      const report = calls === 2 ? { ...empty, entries: [hero] } : empty;
+      if (calls === 2) assert.match(request.instructions, /opening sheet/i);
+      return Response.json({
+        object: "response",
+        status: "completed",
+        output: [
+          { type: "message", content: [{ type: "output_text", text: JSON.stringify(report) }] },
+        ],
+      });
+    },
+  });
+  const reserve = async () => () => {
+    charges++;
+  };
+  const result = await checkExchange(job, false, reserve, client);
+  assert.equal(result.entries[0]?.name, "Vale");
+  assert.equal(charges, 2);
+  const unchanged = await checkExchange(
+    { ...job, action: "How does initiative work?" },
+    false,
+    reserve,
+    client,
+  );
+  assert.deepEqual(unchanged, empty);
+  assert.equal(calls, 3);
+  await checkExchange(job, false, reserve, client);
+  assert.equal(calls, 5);
+  assert.equal(charges, 5);
+});

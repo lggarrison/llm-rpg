@@ -20,6 +20,8 @@ export type Entry = Fields & {
   kind: Kind;
   source: string;
   unique?: boolean;
+  deceased?: boolean;
+  reviewEnding?: boolean;
   lastSeen?: number;
   reference?: string;
   temporary?: boolean;

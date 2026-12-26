@@ -611,3 +611,211 @@ test("a return later in the exchange does not erase the original opening stock",
   const result = applyTurn(start(), opening, report);
   assert.deepEqual(result.entries.find((e) => e.id === "flask")?.holdings, { hero: 1, mara: 1 });
 });
+
+test("initiative scores cannot multiply a three-creature pack", () => {
+  const reply = {
+    ...turn,
+    action: "Three raiders charge.",
+    content: "Initiative: Ash 11, Oak 12, Elm 10. Ash is wounded. The sword deals 11 damage.",
+  };
+  const groups = [
+    { id: "raider", name: "Raider", count: 3, evidence: "Three raiders" },
+    { id: "injured", name: "Raider", count: 11, evidence: "11 damage" },
+    ...["Ash", "Oak", "Elm"].map((name, i) => ({
+      id: "raider-" + name.toLowerCase(),
+      name,
+      count: [11, 12, 10][i],
+      evidence: name + " " + [11, 12, 10][i],
+    })),
+  ];
+  const entries = [
+    { id: "raider-1", kind: "monster", name: "Ash", stats: "6/8 HP", evidence: "Ash is wounded" },
+  ];
+  const found = applyTurn(emptyWorld(), reply, { entries, groups, moves: [], seconds: 0 });
+  assert.deepEqual(
+    found.entries.map((e) => e.name),
+    ["Ash", "Raider 2", "Raider 3"],
+  );
+  assert.equal(found.entries[0].stats, "6/8 HP");
+  const large = applyTurn(
+    emptyWorld(),
+    { ...turn, content: "12 raiders approach." },
+    {
+      entries: [],
+      moves: [],
+      seconds: 0,
+      groups: [{ ...groups[0], count: 12, evidence: "12 raiders" }],
+    },
+  );
+  assert.equal(large.entries.length, 12);
+});
+test("an established arrival time overrides an incorrect travel estimate without changing combat or hypothetical times", () => {
+  const w = { ...start(), clock: 8 * 3600 + 45 * 60 };
+  const reply = {
+    ...turn,
+    action: "We walk to the harbor, arriving at 9:00 AM.",
+    content: "At nine, you enter the harbor.",
+  };
+  const changes = {
+    entries: [{ id: "harbor", kind: "place", name: "Harbor", evidence: "the harbor" }],
+    scene: "harbor",
+    moves: [],
+    seconds: 1800,
+    combatRound: 0,
+  };
+  const arrived = applyTurn(w, reply, changes);
+  assert.equal(arrived.clock, 9 * 3600);
+  assert.equal(arrived.visits.at(-1)?.arrival, 9 * 3600);
+  const idle = { entries: [], moves: [], seconds: 0, combatRound: 0 };
+  assert.equal(
+    applyTurn(w, { ...reply, content: "You could arrive at 9:00 AM. Will you go?" }, idle).clock,
+    w.clock,
+  );
+  assert.equal(
+    applyTurn(w, { ...reply, content: "The ferry leaves at 9:00 AM." }, { ...idle, seconds: 5 })
+      .clock,
+    w.clock + 5,
+  );
+  assert.equal(
+    applyTurn(w, { ...reply, content: "At 9:00 AM the fight starts." }, { ...idle, combatRound: 1 })
+      .clock,
+    w.clock + 6,
+  );
+  assert.equal(
+    applyTurn(
+      { ...w, clock: 23 * 3600 + 55 * 60 },
+      { ...turn, content: "It is now 12:05 AM." },
+      { ...idle, seconds: 90 },
+    ).clock,
+    86400 + 300,
+  );
+});
+test("a confirmed ending survives invalid secondary changes without inventing a transfer", () => {
+  const w = { ...start(), combatRound: 2 };
+  const death = {
+    ...handoff,
+    ending: true,
+    content:
+      "Round 3. You die at the gate. The raiders flee with the spoils.\n\n## Epilogue\n\nThe gate stands.",
+  };
+  const changes = {
+    entries: [
+      {
+        kind: "hero",
+        id: "hero",
+        name: "",
+        stats: "0/12 HP, dead",
+        evidence: "You die at the gate",
+      },
+    ],
+    moves: [
+      { item: "potion", quantity: 1, from: "hero", to: "unknown-raider", evidence: "raiders flee" },
+    ],
+    combatRound: 3,
+    seconds: 0,
+  };
+  assert.throws(() => applyTurn(w, { ...death, ending: false }, changes));
+  const result = applyTurn(w, death, changes);
+  assert.equal(result.combatRound, 0);
+  assert.equal(result.clock, w.clock + 6);
+  const hero = result.entries.find((e) => e.kind === "hero")!;
+  assert.equal(hero.stats, "0/12 HP, dead");
+  assert.equal(hero.deceased, true);
+  assert.equal(hero.reviewEnding, true);
+  assert.deepEqual(result.entries.find((e) => e.kind === "item")!.holdings, { hero: 2 });
+  const valid = applyTurn(w, death, {
+    ...changes,
+    moves: transfer.moves.map((m) => ({ ...m, evidence: "raiders flee" })),
+  });
+  assert.equal(valid.entries.find((e) => e.kind === "hero")?.reviewEnding, undefined);
+  assert.deepEqual(valid.entries.find((e) => e.id === "potion")!.holdings, { hero: 1, mara: 1 });
+  const missing = applyTurn(
+    w,
+    { ...death, ending: false, successor: true },
+    { ...changes, entries: [{ ...changes.entries[0], evidence: "unrelated quotation" }] },
+  );
+  assert.equal(missing.entries.find((e) => e.kind === "hero")?.deceased, true);
+  assert.equal(missing.combatRound, 0);
+});
+
+test("a confirmed opening time without AM or PM uses the matching time in the pitch", () => {
+  const report = { seconds: 0, entries: [], moves: [] };
+  for (const [period, seconds] of [
+    ["AM", 31500],
+    ["PM", 74700],
+  ] as const) {
+    const opening = {
+      ...turn,
+      content: "At 8:45, you are at the inn.",
+      action: "At 8:45 " + period + " I am staying at the inn.",
+    };
+    assert.equal(applyTurn(emptyWorld(), opening, report).clock, seconds);
+    assert.equal(
+      applyTurn(emptyWorld(), { ...opening, content: "At 8:30, you are at the inn." }, report)
+        .clock,
+      0,
+    );
+  }
+});
+
+test("a confirmed scene heading sets the current time even if the checker reports a pause", () => {
+  const world = { ...start(), clock: 32400 };
+  const exchange = {
+    ...turn,
+    content: "**9:15 AM — Watch room**\n\nYou set down the ledger.",
+    action: "It is 9:15 AM. Pause here.",
+  };
+  const report = { entries: [], moves: [], seconds: 0 };
+  assert.equal(applyTurn(world, exchange, report).clock, 33300);
+  assert.equal(
+    applyTurn(world, { ...exchange, content: "**9:15 AM.** You close the ledger." }, report).clock,
+    33300,
+  );
+  assert.equal(
+    applyTurn(world, { ...exchange, content: "You could leave at 9:15 AM." }, report).clock,
+    32400,
+  );
+});
+test("a stated arrow balance after shooting is applied once to the hero alone", () => {
+  const w = applyTurn(
+    start(),
+    { ...turn, content: "You carry 20 arrows." },
+    {
+      entries: [
+        {
+          kind: "item",
+          name: "Arrows",
+          id: "arrows",
+          evidence: "20 arrows",
+          carriedBy: "hero",
+          carriedQuantity: 20,
+        },
+      ],
+      seconds: 0,
+      moves: [],
+    },
+  );
+  const shot = {
+    ...handoff,
+    rolls: [{ reason: "Longbow attack" }],
+    content: "You fire an arrow. You hold the doorway with **19 arrows** left.",
+  };
+  const changes = { entries: [], moves: [], seconds: 0, combatRound: 1 };
+  const remaining = (
+    content: string,
+    moves:
+      | typeof transfer.moves
+      | { item: string; from: string; quantity: number; evidence: string }[] = [],
+  ) =>
+    applyTurn(w, { ...shot, content }, { ...changes, moves }).entries.find((e) => e.id === "arrows")
+      ?.holdings;
+  assert.deepEqual(remaining(shot.content), { hero: 19 });
+  assert.deepEqual(
+    remaining(shot.content, [
+      { item: "arrows", from: "hero", quantity: 1, evidence: "fire an arrow" },
+    ]),
+    { hero: 19 },
+  );
+  assert.deepEqual(remaining("You see an archer with 19 arrows left."), { hero: 20 });
+  assert.deepEqual(remaining("You would have 19 arrows left."), { hero: 20 });
+});

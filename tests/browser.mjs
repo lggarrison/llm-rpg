@@ -953,6 +953,14 @@ try {
   };
   await reopen();
   await button("Continue combat").waitFor();
+  for (const ending of [
+    "You fall unconscious at 0/12 HP. The keeper uncorks the potion and tips it between your lips.",
+    "The foe closes in. Combat continues.",
+  ]) {
+    logs.get(oldGame).at(-1).content = ending;
+    await page.reload();
+    await button("Continue combat").waitFor();
+  }
   assert.equal(calls, beforeDeath);
   assert.equal(await editor.getAttribute("placeholder"), "Ask the Dungeon Master…");
   await editor.fill("How many saves?");
