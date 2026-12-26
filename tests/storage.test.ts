@@ -40,7 +40,9 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
     turn = randomUUID();
   try {
     await setup(db, owner, other);
-    await db.exec(`insert into public.campaigns(id,title) values ('${game}', 'Saltwatch');`);
+    await db.exec(
+      `insert into public.campaigns(id,title,dm_model) values ('${game}', 'Saltwatch', 'gpt-5.4-mini');`,
+    );
     const cost = async (id = game) =>
       (
         await db.query<{
@@ -135,7 +137,11 @@ test("private transcripts, exclusive turns, durable dice and safe retries", asyn
     assert.equal(many.recent.length, 5);
     assert.equal(Number(many.estimated_usd), 10.013725);
     const second = randomUUID();
-    await db.exec(`insert into campaigns(id,title) values ('${second}', 'The Grove')`);
+    const created = await db.query(
+      "insert into campaigns(id,title) values ($1,'The Grove') returning dm_model",
+      [second],
+    );
+    assert.deepEqual(created.rows, [{ dm_model: "gpt-6.2-sol" }]);
     assert.equal((await cost(second)).request_count, 0);
     await db.query("update campaigns set title='The Lighthouse',manual_title=true where id=$1", [
       game,
@@ -215,6 +221,11 @@ test("rules upgrade, private choices, atomic switching and staged edits across r
    `,
     );
     const first = async (sql: string) => (await db.query<Record<string, unknown>>(sql)).rows[0];
+    // Upgrading the default must leave the existing campaign and its interrupted turn alone.
+    assert.deepEqual(await first("select dm_model from campaigns"), { dm_model: "gpt-5.4-mini" });
+    assert.deepEqual(await first("select dm_model from messages where status='pending'"), {
+      dm_model: "gpt-5.4-mini",
+    });
     const settings = () =>
       first("select ruleset,rules_revision,house_rules,custom_rules,recover_rules from campaigns");
     const pending = () =>

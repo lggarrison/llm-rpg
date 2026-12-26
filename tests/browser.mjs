@@ -367,7 +367,7 @@ try {
   assert.equal(await page.getByText(/per 1M tokens/).count(), 0);
   assert.equal(costReads, 0);
   assert.equal(await page.getByRole("radio").count(), 5);
-  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  assert.ok(await radio("GPT-6.2 Sol").isChecked());
   await radio("GPT-6.1 Terra").check();
   await page.keyboard.press("Escape");
   assert.match(await editor.inputValue(), /sea wall/);
@@ -492,7 +492,7 @@ try {
   await page.setViewportSize({ width: 375, height: 812 });
   await snap("welcome-mobile");
   await settings.click();
-  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  assert.ok(await radio("GPT-6.2 Sol").isChecked());
   await radio("GPT-6 Luna").check();
   await snap("settings-mobile");
   await button("Close settings").click();
@@ -760,6 +760,7 @@ try {
   await button("Send message").click();
   await page.getByText(/she mouths/).waitFor();
   assert.notEqual(games[0].id, bridge.id);
+  assert.equal(games[0].dm_model, "gpt-6.2-sol");
   assert.equal(games[0].ruleset, "d20");
   assert.equal(bridge.ruleset, "suggest");
   assert.equal(logs.get(bridge.id).length, 0);

@@ -7,7 +7,7 @@ export const models = {
   "gpt-6.3-astra": { name: "GPT-6.3 Astra", input: 8, cached: 0.4, output: 40 },
 };
 export type Model = keyof typeof models;
-export const defaultModel: Model = "gpt-5.4-mini";
+export const defaultModel: Model = "gpt-6.2-sol";
 export const titleModel: Model = "gpt-6-luna";
 
 export function isModel(value: unknown): value is Model {

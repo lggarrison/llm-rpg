@@ -30,9 +30,9 @@ Campaigns from before the upgrade start in Open d20 regardless of your account d
 
 ## Choose a Dungeon Master
 
-Open **Campaign settings** with the gear in the chat header. All invited players can choose GPT-6 Luna, GPT-5.4 mini (the default), GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. See the [model list](../lib/models.ts) and [settings panel](../components/campaign-settings.tsx).
+New campaigns start with **GPT-6.2 Sol**. Open [Campaign settings](../components/campaign-settings.tsx) with the gear to choose GPT-6 Luna, GPT-5.4 mini, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. The [browser test](../tests/browser.mjs) checks the [default DM](../lib/models.ts) and choosing a different DM before play.
 
-Before the first send, the choice belongs to the draft. After that, each campaign has its own setting. A change applies to the **next new action**. The selected DM handles character creation, narration, characters, locations and rules questions.
+Before the first send, the choice belongs to the draft. After that, each campaign has its own setting. The [database default](../supabase/migrations/20261226174404_default_dm_sol.sql) leaves existing campaigns and interrupted turns alone, as the [storage test](../tests/storage.test.ts) checks. A change in settings applies to the **next new action**. The selected DM handles character creation, narration, characters, locations and rules questions.
 
 After the first reply, you can keep playing while GPT-6 Luna suggests a title from the opening exchange. If that request fails, the campaign keeps its [short title from the pitch](../lib/types.ts). A manual rename always wins. The [title tests](../tests/models.test.ts) cover the fallback and the timing.
 
