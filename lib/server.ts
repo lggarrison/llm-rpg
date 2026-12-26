@@ -51,7 +51,7 @@ export async function history(db: SupabaseClient, id: string) {
     const page = db
       .from("messages")
       .select(
-        "position,turn_id,role,content,status,rolls,dm_model,ruleset,rules_revision,proposed_ruleset,decision",
+        "position,turn_id,role,content,status,rolls,dm_model,ruleset,rules_revision,proposed_ruleset,decision,ending,successor",
         { count: "exact" },
       )
       .eq("campaign_id", id)

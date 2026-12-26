@@ -860,3 +860,146 @@ test("a missing attack modifier is a genuine question and must not force a roll"
   );
   assert.equal(got, question);
 });
+
+test("mentioning dice and a missing modifier together does not force a second request", async () => {
+  const question = "Before I roll the dice, I'm missing your attack modifier. What is it?";
+  const got = await narrate(
+    {
+      ...options,
+      messages: [{ ...action, content: "I attack the archer." }],
+      saveRolls: async () => assert.fail(),
+    },
+    dm([{ ...text, delta: question }, complete([])]),
+  );
+  assert.equal(got, question);
+});
+
+test("an unconscious hero is not asked to play through the keeper and enemies' turns", async () => {
+  const outage = "You are unconscious. The keeper still has her potion, and her turn is next.";
+  const follow = "The keeper heals you. Raider 2 acts next.";
+  const decision = "The raider misses. You are awake and can stand or retreat.";
+  const saved: number[][] = [];
+  const result = await narrate(
+    {
+      ...options,
+      messages: [{ ...action, content: "Drink my potion and stand up." }],
+      memory: { data: "{}", actors: ["Keeper", "Raider 2"], lookup: async () => assert.fail() },
+      draw: () => 8,
+      saveRolls: async (rolls) => {
+        saved.push(rolls.map((r) => r.values[0]));
+      },
+    },
+    dm(
+      [complete([call])],
+      [{ ...text, delta: outage }, complete([])],
+      [complete([{ ...call, call_id: "healing" }])],
+      [{ ...text, delta: follow }, complete([])],
+      [complete([{ ...call, call_id: "enemy" }])],
+      [{ ...text, delta: decision }, complete([])],
+    ),
+  );
+  assert.equal(result, [outage, follow, decision].join("\n\n"));
+  assert.deepEqual(saved, [[8], [8, 8], [8, 8, 8]]);
+});
+test("combat waits for an actual player choice and honors an explicit pause", async () => {
+  const messages = [{ ...action, content: "Attack the raider." }];
+  const memory = { data: "{}", actors: ["Mara", "Raider 1"], lookup: async () => assert.fail() };
+  for (const ending of [
+    "Use a reaction? Raider 1 acts next.",
+    "You still have a bonus action before Mara acts next.",
+    "Mara steps back. You act next.",
+  ]) {
+    assert.equal(
+      await narrate(
+        { ...options, messages, memory },
+        dm([{ ...text, delta: ending }, complete([])]),
+      ),
+      ending,
+    );
+  }
+  const ending = "Mara acts next.";
+  assert.equal(
+    await narrate(
+      { ...options, messages: [{ ...action, content: "Pause before Mara acts." }], memory },
+      dm([{ ...text, delta: ending }, complete([])]),
+    ),
+    ending,
+  );
+});
+
+test("only an explicit final death closes play, including retries of lethal dice", async () => {
+  const death = {
+    ...call,
+    name: "end_campaign",
+    arguments: JSON.stringify({
+      outcome: "Your third failed save is your last. You die at the gate.",
+      epilogue: "The keeper leaves a lantern there every winter.",
+      last_player_dead: true,
+    }),
+  };
+  for (const retry of [false, true]) {
+    const saved = retry ? [{ ...args, values: [1] }] : [];
+    const events: string[] = [];
+    let endings = 0;
+    const result = await narrate(
+      {
+        ...options,
+        saved,
+        onEnding: () => endings++,
+        emit: (e) => {
+          if (e.type === "text") events.push(e.text);
+        },
+        saveRolls: async () => assert.fail(),
+      },
+      inspecting(
+        (p) => {
+          assert.ok(p.tools.some((t) => t.name === "end_campaign"));
+          if (retry)
+            assert.deepEqual(
+              p.tools.map((t) => t.name),
+              ["end_campaign"],
+            );
+        },
+        [complete([death])],
+      ),
+    );
+    assert.equal(endings, 1);
+    assert.equal(result, events.join(""));
+    assert.match(result, /You die.*\n\n## Epilogue\n\nThe keeper/);
+  }
+  for (const delta of [
+    "Your companion dies. You are still alive.",
+    "You are unconscious at 0 HP. Roll a death save.",
+    "If you die, the campaign could end.",
+  ]) {
+    assert.equal(
+      await narrate(
+        { ...options, onEnding: () => assert.fail() },
+        dm([{ ...text, delta }, complete([])]),
+      ),
+      delta,
+    );
+  }
+  for (const calls of [
+    [call, death],
+    [{ ...death, arguments: '{"last_player_dead":false,"epilogue":"Over","outcome":"Death"}' }],
+    [{ ...death, arguments: "{}" }],
+  ]) {
+    await assert.rejects(
+      narrate(
+        { ...options, onEnding: () => assert.fail(), saveRolls: async () => assert.fail() },
+        dm([complete(calls)]),
+      ),
+      /ending/,
+    );
+  }
+});
+
+test("an NPC handoff has a hard stop even if the DM keeps yielding", async () => {
+  const handoff = [{ ...text, delta: "The keeper acts next." }, complete([])];
+  const reply = await narrate(
+    { ...options, memory: { actors: ["Keeper"], data: "{}", lookup: async () => assert.fail() } },
+    dm(handoff, handoff, handoff),
+  );
+  assert.equal(reply.split("\n\n").length, 3);
+});

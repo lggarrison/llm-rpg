@@ -134,6 +134,8 @@ export async function POST(request: Request, { params }: Context) {
       expected_revision: rules_revision,
       choice: decision,
     });
+    if (error?.code === "PT409")
+      throw new Problem(409, "This adventure has ended. Reopen it to see the epilogue.");
     if (error) throw error;
     if (state === "complete") return json({ saved: true });
     if (state === "busy")
@@ -207,7 +209,11 @@ export async function POST(request: Request, { params }: Context) {
                     return undefined;
                   })
               : undefined;
+          let ending = false;
           const content = await narrate({
+            onEnding: () => {
+              ending = true;
+            },
             memory,
             model: pending.dm_model,
             campaign: id,
@@ -235,6 +241,7 @@ export async function POST(request: Request, { params }: Context) {
           });
           await update({
             ...changes,
+            ending,
             status: "complete",
             attempt: null,
             content,
@@ -244,6 +251,7 @@ export async function POST(request: Request, { params }: Context) {
           if (pending.ruleset)
             emit({
               type: "rules",
+              ending,
               mode: pending.ruleset,
               revision: pending.rules_revision!,
               proposal: changes.proposed_ruleset,

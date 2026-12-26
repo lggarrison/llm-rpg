@@ -13,7 +13,13 @@ const policies: Record<Mode, string> = {
   d20: `Use the System Reference Document (SRD 5.2.1, revised 2024 fifth edition) for character
 creation, checks, combat, resources and leveling. Use roll_dice on fresh actions requiring dice,
 even if earlier chat claims the tool is unavailable. Resolve earlier initiative slots before the
-player's declared action in the same response. Never queue rolls or propose switching modes
+player's declared action in the same response. After it, play all intervening allies and enemies
+in initiative order. Keep going until the player has a meaningful legal decision. Resolve forced
+turns and death saves while unconscious. Do not ask the player what another character does,
+announce an NPC is next and stop, or ask for permission to proceed. Preserve genuine player
+choices including reactions, remaining movement and bonus actions. Stop for an explicit pause,
+a rules question or a missing prerequisite. Never choose the player's action or spend their
+resources for them. Never queue rolls or propose switching modes
 because of dice. Begin resolved combat with a short **Round N** label, starting with Round 1
 after initiative. Keep the same number across replies until initiative wraps. Label a new round
 when it begins. Give individual combatants stable short labels and track each wound. Confirm
@@ -59,7 +65,7 @@ Roll only when an applicable rule calls for it. Call roll_dice for every roll. N
 export function conversation(messages: Message[], legacy: boolean) {
   const input: ResponseInput = [];
   let prior: Message["ruleset"];
-  for (const { role, content, ruleset, rolls } of messages) {
+  for (const { role, content, ruleset, rolls, successor } of messages) {
     if (!legacy && role === "user" && prior !== ruleset) {
       input.push({
         role: "developer",
@@ -70,6 +76,12 @@ export function conversation(messages: Message[], legacy: boolean) {
       prior = ruleset;
     }
     input.push({ role, content });
+    if (successor)
+      input.push({
+        role: "developer",
+        content:
+          "The former hero's story ended here. Start a new player character in this same world. Keep the consequences. Do not carry over the former hero's possessions, health, combat or abilities.",
+      });
     if (!legacy && role === "assistant" && rolls?.length) {
       input.push({
         role: "developer",

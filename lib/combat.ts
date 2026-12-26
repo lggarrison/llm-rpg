@@ -1,0 +1,30 @@
+// A fallback for English narration, including old saves. Only advance an
+// explicit handoff. Leave reactions, clarifications and player turns alone.
+export function nonPlayerHandoff(text: string, actors: string[] = []) {
+  const clean = text
+    .replace(/[*_\x60]/g, "")
+    .trim()
+    .toLowerCase();
+  const last = clean.split(/\n\s*\n/).at(-1) ?? "";
+  if (
+    /[?]|\b(?:your turn|you(?:'re|’re| are)? (?:act(?:ing)? |up )?next|your (?:reaction|bonus action)|you (?:can|may|still have)|before|pause|paused|waiting for you)\b/.test(
+      last,
+    )
+  )
+    return false;
+  const line = last.split(/(?<=[.!])\s+|\n/).at(-1) ?? "";
+  if (
+    !/\b(?:acts next|is up next|up next|turn is next|goes next|is next|next to act)[.! ]*$/.test(
+      line,
+    )
+  )
+    return false;
+  const down =
+    /\b(?:you(?:'re|’re| are| remain| fall) unconscious|death[- ]sav(?:e|es|ing throw)|0\s*\/\s*\d+\s*hp)\b/.test(
+      clean,
+    );
+  return (
+    actors.some((name) => name.trim() && line.includes(name.toLowerCase())) ||
+    (down && /\b(?:her turn|his turn|their turn|up next|acts next|goes next)\b/.test(line))
+  );
+}

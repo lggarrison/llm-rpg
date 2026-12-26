@@ -32,6 +32,7 @@ import { Button } from "./ui/button";
 
 type Props = {
   game: string;
+  onActors: (game: string, names: string[]) => void;
   completed?: string;
   pending: boolean;
   costChanged: () => void;
@@ -53,6 +54,7 @@ const field =
 
 export function CampaignJournal({
   game,
+  onActors,
   completed,
   pending,
   costChanged,
@@ -62,6 +64,15 @@ export function CampaignJournal({
 }: Props) {
   const path = "campaigns/" + game + "/journal";
   const [book, setBook] = useState<Book>();
+  useEffect(() => {
+    if (book)
+      onActors(
+        game,
+        book.world.entries
+          .filter((e) => e.kind === "person" || e.kind === "monster")
+          .map((e) => e.name),
+      );
+  }, [book, game, onActors]);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ entry: Entry; revision: number }>();
   const [kind, setKind] = useState<Kind>("hero");
@@ -365,7 +376,11 @@ export function CampaignJournal({
                       world={world}
                       disabled={locked}
                       discard={() => setEditing(undefined)}
-                      save={(fields) => change({ action: "edit", id: editing.entry.id, fields })}
+                      nextCheck={!preview && behind ? book?.nextCheck : undefined}
+                      latest={book?.latest}
+                      save={(fields, repairAt) =>
+                        change({ action: "edit", id: editing.entry.id, fields, repairAt })
+                      }
                     />
                   </div>
                 ) : (
@@ -542,23 +557,28 @@ function EntryEditor({
   entry,
   world,
   disabled,
+  nextCheck,
+  latest,
   save,
   discard,
 }: {
   entry: Entry;
   world: Journal;
   disabled: boolean;
-  save: (fields: Partial<Fields>) => void;
+  nextCheck?: number;
+  latest?: number;
+  save: (fields: Partial<Fields>, repairAt?: number) => void;
   discard: () => void;
 }) {
   const [fields, setFields] = useState<Partial<Fields>>({});
+  const [repairAt, setRepairAt] = useState<number>();
   const stock = entry.holdings ?? {};
   return (
     <form
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
-        save(fields);
+        save(fields, fields.holdings ? repairAt : undefined);
       }}
     >
       <h3 className="font-serif text-xl text-primary">Edit {entry.name}</h3>
@@ -619,6 +639,24 @@ function EntryEditor({
           <p className="text-xs text-muted-foreground">
             Enter 0 to remove a holding. An empty count means unknown.
           </p>
+          {nextCheck !== undefined && (
+            <div className="space-y-2 text-sm">
+              <p>
+                To repair a rejected transfer, enter both holders’ counts after the handoff, then
+                save and retry the check.
+              </p>
+              {nextCheck !== latest && (
+                <label className="flex gap-2">
+                  <input
+                    type="checkbox"
+                    checked={repairAt !== undefined}
+                    onChange={(e) => setRepairAt(e.target.checked ? nextCheck : undefined)}
+                  />
+                  Apply this edit after the oldest unchecked turn instead of the latest one
+                </label>
+              )}
+            </div>
+          )}
           {world.entries
             .filter((e) => e.kind !== "item" && e.kind !== "rule")
             .map((e) => (

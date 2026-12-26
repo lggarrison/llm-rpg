@@ -50,7 +50,7 @@ In Open d20, the journal shows seconds and the current combat round. When a roun
 
 Look under **Items** for confirmed weapons, armor and ammunition. Drawing or pocketing a potion keeps it in the same inventory. A handoff changes the holder. Drinking it removes one. [Journal tests](../tests/world.test.ts) cover these changes and a round split across several replies.
 
-Between turns, use the pencil to correct an entry. An empty item count means unknown. Zero removes a holding. The next action uses saved corrections. If another tab changed the entry, compare your draft with the latest version before saving. Use **Manage rules** to change the active rules. [Browser scenarios](../tests/browser.mjs) exercise the journal on desktop and mobile.
+Between turns, use the pencil to correct an entry. An empty item count means unknown. Zero removes a holding. The next action uses saved corrections. If a transfer fails because the starting count was wrong, enter the counts for both holders **after** the transfer. When several turns are waiting, choose **Apply this edit after the oldest unchecked turn** for a repair to that turn. Save and retry the check. [Inventory tests](../tests/world.test.ts) cover partial repairs and later edits. If another tab changed the entry, compare your draft with the latest version before saving. Use **Manage rules** to change the active rules. [Browser scenarios](../tests/browser.mjs) exercise the journal on desktop and mobile.
 
 A [separate model request](../lib/journal-check.ts) checks each completed exchange. An interrupted reply waits for completion. If **Journal catching up** appears, you can continue. The game retries during play or you can select **Retry check**. Reopening alone never starts a model request. [Inventory tests](../tests/world.test.ts) cover a late update after a correction.
 
@@ -92,6 +92,20 @@ The [dice tool](../lib/dungeon-master.ts) rolls on the server. When a turn alrea
 For a fresh Open d20 attack, the [DM receives earlier dice as past results](../lib/play-rules.ts). If it claims the roller is unavailable on a recognized English combat command, the server can hold back that answer and request a roll once before completing the turn. This can add a paid DM request. A question about a missing modifier can still pause play. The player can always check the actual dice in the conversation.
 
 [Turn tests](../tests/turn.test.ts) check that rolls are saved before display and cannot be replaced on recovery. The [storage test](../tests/storage.test.ts) checks model selection across retries. The [browser test](../tests/browser.mjs) checks the recovered 19 appears without a manual refresh.
+
+## Combat and campaign endings
+
+An ally can act while your hero is down. In Open d20 the [DM](../lib/play-rules.ts) should play through other combatants and mandatory saves in initiative order until you can decide something. Reactions, missing information and explicit pauses can still interrupt play. If a fresh reply hands the turn to someone else, the server can resume up to twice within the same exchange, subject to the usual roll and request limits. These follow-ups can add [DM charges](ai-costs.md#read-the-cost-log).
+
+On an older save or at the limit, **Continue combat** requests the next stretch of play. You can also ask a question. The [fallback](../lib/combat.ts) recognizes some explicit English handoffs and can miss others. Opening the game alone never requests narration. [Turn tests](../tests/turn.test.ts) cover intervening combatants, player choices and the limit.
+
+Zero HP can leave a hero unconscious. When the DM confirms the **last player character has died**, the [ending tool](../lib/dungeon-master.ts) generates a short epilogue. The DM judges the outcome using the campaign rules. Mistlock saves the ending with the reply and closes play in that campaign. You can still read it, see its journal and choose any of three paths in the [game](../components/game.tsx).
+
+- **Start a new campaign** opens the usual pitch screen.
+- **Continue with a new hero** opens a copy with the same history and consequences. Describe the next hero. The fallen hero moves to People with their belongings once the journal reaches the ending.
+- **Return to last safe point** opens a copy through the latest safe scene recorded by the journal checker. A scene in combat cannot qualify. If there is no recorded safe point, the copy starts with the original pitch ready to edit and replay.
+
+The branches leave the ending intact. Opening a copy makes no model request. The [browser scenarios](../tests/browser.mjs) exercise all three paths. [Storage tests](../tests/storage.test.ts) check that another tab cannot play past the ending.
 
 ## Open d20 attribution
 

@@ -101,10 +101,22 @@ try {
       if (data) preference = data.default_ruleset;
       return route.fulfill({ json: preference });
     }
+    if (path.endsWith("/branch")) {
+      const parent = games.find((g) => g.id === path.split("/").at(-2));
+      assert.ok(logs.get(parent.id).at(-1).ending);
+      const id = crypto.randomUUID();
+      const hero = data.mode === "hero";
+      games.unshift({ ...parent, id, title: hero ? "Next keeper" : "Earlier at the inn" });
+      const copy = logs.get(parent.id).slice(0, hero ? undefined : 2);
+      if (hero) copy[copy.length - 1] = { ...copy.at(-1), ending: false, successor: true };
+      logs.set(id, copy);
+      return route.fulfill({ json: { id, restart: false } });
+    }
     if (path.endsWith("/journal")) {
       if (data?.action === "sync") journalChecks++;
       if (data?.action === "edit") {
         assert.equal(data.revision, journal.revision);
+        if (journal.behind) assert.equal(data.repairAt, journal.nextCheck);
         Object.assign(
           journal.world.entries.find((e) => e.id === data.id),
           data.fields,
@@ -259,6 +271,27 @@ try {
         contentType: "application/x-ndjson",
         body: events.map((e) => JSON.stringify(e) + "\n").join(""),
       });
+    if (data.action === "Continue combat in initiative order until I can make a decision.") {
+      Object.assign(reply, {
+        ending: true,
+        ruleset: "d20",
+        content: "The last hero dies.\n\n## Epilogue\n\nThe lamp stays lit.",
+      });
+      history.push(player, reply);
+      return send([
+        { type: "started", model: reply.dm_model },
+        { type: "text", text: reply.content },
+        {
+          type: "rules",
+          mode: "d20",
+          revision: campaign.rules_revision,
+          proposal: null,
+          text: null,
+          ending: true,
+        },
+        { type: "done" },
+      ]);
+    }
     if (data.action === "Give me a mystery without stats." || data.decision) {
       if (data.decision) {
         assert.equal(history.at(-1).turn_id, data.previous);
@@ -886,6 +919,82 @@ try {
   assert.equal(await editor.inputValue(), "");
   assert.equal(logs.size, 0);
   await draftMode.waitFor();
+
+  // Opening an old handoff costs nothing. The last hero is down but alive.
+  const oldGame = crypto.randomUUID();
+  games.push({
+    id: oldGame,
+    title: "The last light",
+    updated_at: new Date().toISOString(),
+    dm_model: "gpt-6.2-sol",
+    ruleset: "d20",
+    rules_revision: 0,
+    house_rules: "",
+    custom_rules: "",
+  });
+  const exchange = (action, content) => {
+    const common = { turn_id: crypto.randomUUID(), ruleset: "d20", rolls: [], status: "complete" };
+    return [
+      { ...common, role: "user", content: action },
+      { ...common, role: "assistant", content },
+    ];
+  };
+  logs.set(oldGame, [
+    ...exchange("Rest.", "You rest at the inn."),
+    ...exchange(
+      "Stand guard.",
+      "**Round 3**\n\n0/12 HP, one death-save failure. The keeper is beside you, and up next.",
+    ),
+  ]);
+  const beforeDeath = calls;
+  const reopen = async () => {
+    await page.goto(base + "/#" + oldGame);
+    await page.reload();
+  };
+  await reopen();
+  await button("Continue combat").waitFor();
+  assert.equal(calls, beforeDeath);
+  assert.equal(await editor.getAttribute("placeholder"), "Ask the Dungeon Master…");
+  await editor.fill("How many saves?");
+  assert.equal(await button("Continue combat").count(), 0);
+  await editor.fill("");
+  await button("Continue combat").click();
+  await button("Return to last safe point").waitFor();
+  await page.getByText("The lamp stays lit.").waitFor();
+  assert.equal(await editor.count(), 0);
+  await page.reload();
+  await button("Continue with a new hero").waitFor();
+  await snap("epilogue-mobile");
+  await button("Continue with a new hero").click();
+  await page.getByPlaceholder("Who will take up the story?").waitFor();
+  assert.notEqual(new URL(page.url()).hash, "#" + oldGame);
+  await page.setViewportSize({ width: 1360, height: 820 });
+  await reopen();
+  await button("Return to last safe point").waitFor();
+  await snap("epilogue");
+  await button("Return to last safe point").click();
+  await page.getByRole("heading", { name: "Earlier at the inn" }).waitFor();
+  await editor.waitFor();
+  assert.equal(await page.getByText("The lamp stays lit.").count(), 0);
+  Object.assign(journal, { behind: true, latest: 8, nextCheck: 4 });
+  await page.reload();
+  await button("Campaign journal").click();
+  await button("Items").click();
+  await button("Edit Healing potion").click();
+  await page.getByRole("checkbox", { name: /oldest unchecked turn/ }).check();
+  await page.getByRole("spinbutton", { name: "Finch" }).fill("2");
+  await button("Save changes").click();
+  await page.getByText("Finch × 2").waitFor();
+  await button("Close journal").click();
+  journal.behind = false;
+  await reopen();
+  await button("Start a new campaign").click();
+  await button("Tavern intrigue").waitFor();
+  assert.equal(calls, beforeDeath + 1);
+  assert.equal(logs.get(oldGame).at(-1).ending, true);
+  games.length = 0;
+  logs.clear();
+  await page.setViewportSize({ width: 375, height: 812 });
   preferenceFailed = true;
   await page.reload();
   await editor.fill("An unsent adventure.");

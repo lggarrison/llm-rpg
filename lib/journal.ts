@@ -45,6 +45,7 @@ export type Book = {
   latest: number;
   checkpoint: number;
   behind: boolean;
+  nextCheck?: number;
   edition: string;
   choice: "live" | "offer" | "scan" | "review";
   draft: Journal | null;
@@ -73,4 +74,5 @@ export type JournalRequest = {
   draft?: boolean;
   id?: string;
   fields?: Partial<Fields>;
+  repairAt?: number;
 };

@@ -26,6 +26,58 @@ create table mistlock.books (
   scanning boolean
 );
 
+-- A completed reply and its ending are published in the same guarded write.
+alter table public.messages
+  add column ending boolean not null default false,
+  add column successor boolean not null default false,
+  add constraint valid_ending check (
+    not (ending and successor) and
+    (not (ending or successor) or (role='assistant' and status='complete')));
+grant update (ending) on public.messages to authenticated;
+create unique index campaign_ending on public.messages(campaign_id) where ending;
+
+create function mistlock.guard_ending() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if exists(select from public.messages m where m.campaign_id=new.campaign_id and m.ending)
+  then raise exception 'This adventure has ended' using errcode='PT409'; end if;
+  return new;
+end $$;
+create trigger guard_ending before insert on public.messages
+  for each row execute function mistlock.guard_ending();
+
+-- One rolling snapshot per campaign. It stays private, including DM notes.
+create table mistlock.safe_points (
+  game uuid primary key references mistlock.books on delete cascade,
+  through_position bigint not null,
+  world jsonb not null,
+  ruleset public.mistlock_ruleset not null,
+  house_rules text not null, custom_rules text not null
+);
+
+-- Move the old hero and their holdings together and free the hero ID.
+-- This also runs when the copied journal reaches the ending during catch-up.
+create function mistlock.retire_hero(g uuid) returns void
+language plpgsql set search_path = '' as $$
+declare
+  fallen text := 'fallen-' || gen_random_uuid()::text;
+  former text;
+begin
+  update mistlock.books set scene=null, combat_round=0 where game=g;
+  update mistlock.visits v set departure=b.clock from mistlock.books b
+    where b.game=g and v.game=g and v.departure is null;
+  delete from mistlock.safe_points where game=g;
+  select id into former from mistlock.characters where game=g and kind='hero';
+  if former is null then return; end if;
+  insert into mistlock.entries(game,kind,id,facts)
+    select g,'person',fallen,facts || jsonb_build_object('kind','person','id',fallen)
+    from mistlock.characters where game=g and kind='hero';
+  update mistlock.inventory set holder=fallen,holder_kind='person' where game=g and holder=former;
+  update mistlock.items set facts=jsonb_set(facts,'{depleted}',((facts->'depleted')-former) || to_jsonb(fallen))
+    where game=g and facts->'depleted' ? former;
+  delete from mistlock.characters where game=g and kind='hero';
+end $$;
+
 -- Old completed replies are outside the normal queue, even after a decline.
 -- The ordered completed messages themselves are the durable work queue.
 insert into mistlock.books(game, checkpoint, boundary, choice)
@@ -147,6 +199,10 @@ declare
   g alias for $1;
   actor uuid := auth.uid();
   b mistlock.books%rowtype;
+  point mistlock.safe_points%rowtype;
+  destination uuid;
+  returning_safe boolean;
+  through_pos bigint;
   reply public.messages%rowtype;
   last_pos bigint;
   scan boolean := coalesce((payload->>'scan')::boolean,false);
@@ -157,7 +213,7 @@ begin
   if not exists(select from mistlock.server_key where key=credential)
     or not exists(select from public.campaigns c where c.id=g and c.owner_id=actor)
   then raise exception 'Journal unavailable' using errcode='PT404'; end if;
-  if op='claim' then
+  if op in ('claim','branch') then
     perform 1 from public.campaigns c where c.id=g for update;
   end if;
   if op in ('edit','decision','accept','draft') then
@@ -168,6 +224,40 @@ begin
   select * into strict b from mistlock.books x where x.game=g for update;
   select coalesce(max(m.position),0) into last_pos from public.messages m
     where m.campaign_id=g and m.role='assistant' and m.status='complete';
+  if op='branch' then
+    select * into reply from public.messages m where m.campaign_id=g and m.position=last_pos;
+    if reply.ending is not true or payload->>'mode' is null or payload->>'mode' not in ('safe','hero')
+    then raise exception 'Only an ended adventure can branch' using errcode='PT409'; end if;
+    destination := (payload->>'destination')::uuid;
+    returning_safe := payload->>'mode'='safe';
+    if returning_safe then
+      select * into point from mistlock.safe_points p where p.game=g;
+    end if;
+    through_pos := case when returning_safe then coalesce(point.through_position,0) else last_pos end;
+    insert into public.campaigns(id,owner_id,title,manual_title,dm_model,ruleset,house_rules,custom_rules,recover_rules)
+      select destination,actor,left(c.title,80) || case when returning_safe then ' · Return' else ' · New hero' end,
+        true,c.dm_model,coalesce(point.ruleset,c.ruleset),coalesce(point.house_rules,c.house_rules),
+        coalesce(point.custom_rules,c.custom_rules),false from public.campaigns c where c.id=g;
+    -- Positions and turn IDs are campaign-scoped. Retain source links and
+    -- correction boundaries. Never copy usage, leases or pending proposals.
+    insert into public.messages(campaign_id,turn_id,position,role,content,rolls,dm_model,
+      ruleset,rules_revision,active_rules,rule_draft,decision,successor)
+      overriding system value
+      select destination,m.turn_id,m.position,m.role,m.content,m.rolls,m.dm_model,
+        m.ruleset,m.rules_revision,m.active_rules,m.rule_draft,m.decision,m.successor or m.ending
+      from public.messages m where m.campaign_id=g and m.status='complete' and m.position<=through_pos
+      order by m.position;
+    update mistlock.books x set edition=b.edition,
+      checkpoint=case when returning_safe then through_pos else b.checkpoint end where x.game=destination;
+    if returning_safe and through_pos>0 then
+      perform mistlock.save_world(destination,point.world);
+      insert into mistlock.safe_points values(destination,through_pos,point.world,point.ruleset,point.house_rules,point.custom_rules);
+    elsif not returning_safe then
+      perform mistlock.save_world(destination,mistlock.world(g));
+      if b.checkpoint=last_pos then perform mistlock.retire_hero(destination); end if;
+    end if;
+    return jsonb_build_object('id',destination,'restart',through_pos=0);
+  end if;
   if op='read' then
     return jsonb_build_object('world',mistlock.world(g),'revision',b.revision,'edition',b.edition,
       'choice',b.choice,'latest',last_pos,'checkpoint',b.checkpoint,'behind',last_pos>b.checkpoint,
@@ -232,6 +322,21 @@ begin
     else
       perform mistlock.save_world(g,payload->'world');
       update mistlock.books x set checkpoint=b.target where x.game=g;
+      select * into strict reply from public.messages m where m.campaign_id=g and m.position=b.target;
+      if reply.successor then
+        perform mistlock.retire_hero(g);
+      elsif not reply.ending and payload->>'safe'='true' and coalesce((payload->'world'->>'combatRound')::int,0)=0 then
+        -- Deferred corrections apply to future turns. A rewind must drop them.
+        insert into mistlock.safe_points as s
+          select g,b.target,jsonb_set(payload->'world','{entries}',coalesce((
+              select jsonb_agg(e-'corrections') from jsonb_array_elements(payload->'world'->'entries') e),'[]')),
+            coalesce(reply.ruleset,c.ruleset),
+            case when reply.ruleset='d20' then coalesce(reply.rule_draft,reply.active_rules,c.house_rules) else c.house_rules end,
+            case when reply.ruleset in ('player','suggest','dm') then coalesce(reply.rule_draft,reply.active_rules,c.custom_rules) else c.custom_rules end
+          from public.campaigns c where c.id=g
+          on conflict on constraint safe_points_pkey do update set through_position=excluded.through_position,world=excluded.world,
+            ruleset=excluded.ruleset,house_rules=excluded.house_rules,custom_rules=excluded.custom_rules;
+      end if;
       for t in select value from jsonb_array_elements(payload->'templates') loop
         insert into mistlock.templates values(actor,t->>'family',t->>'key',t)
           on conflict do nothing;
@@ -243,6 +348,9 @@ begin
     if last_pos is distinct from (payload->>'latest')::bigint
     then raise exception 'Story changed' using errcode='PT409'; end if;
     perform mistlock.save_world(g,payload->'world');
+    if b.checkpoint=last_pos then
+      update mistlock.safe_points s set world=payload->'world' where s.game=g and s.through_position=last_pos;
+    end if;
     if op='accept' then
       update mistlock.books x set choice='live',draft=null where x.game=g;
       for t in select value from jsonb_array_elements(payload->'templates') loop

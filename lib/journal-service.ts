@@ -50,10 +50,14 @@ export class JournalService {
   private read() {
     return this.rpc<PrivateBook>("read");
   }
+  async branch(mode: "safe" | "hero", destination: string) {
+    return this.rpc<{ id: string; restart: boolean }>("branch", { mode, destination });
+  }
   async publicBook(): Promise<Book> {
     const { unchecked, ...b } = await this.read();
     return {
       ...b,
+      nextCheck: unchecked[0],
       world: view(b.world),
       draft: b.choice === "review" && b.draft ? view(b.draft) : null,
     };
@@ -103,6 +107,9 @@ export class JournalService {
       context,
     });
     return {
+      actors: snapshot.context.records
+        .filter((e) => e.kind === "person" || e.kind === "monster")
+        .map((e) => e.name),
       data: JSON.stringify({ world: snapshot.context, priorLookups: snapshot.sources }),
       lookup: async (topic: string) => {
         const entry = await lookupSRD(
@@ -147,7 +154,13 @@ export class JournalService {
         }
         return t ? [t] : [];
       });
-      await this.rpc("finish", { world, token: job.token, revision: job.revision, templates });
+      await this.rpc("finish", {
+        world,
+        safe: changes.safeToReturn === true && !changes.combatRound,
+        token: job.token,
+        revision: job.revision,
+        templates,
+      });
       return true;
     } catch (e) {
       await this.rpc("release", { token: job.token }).catch(() => {});
@@ -180,10 +193,16 @@ export class JournalService {
     } else if (action === "edit" && id && fields) {
       const world = draft ? b.draft : b.world;
       if (!world || typeof id !== "string") throw new Problem(409, "The draft changed.");
+      if (
+        input.repairAt !== undefined &&
+        (draft || input.repairAt !== b.unchecked[0] || !fields.holdings)
+      ) {
+        throw new Problem(409, "That turn changed. Review the inventory again.");
+      }
       await this.rpc(draft ? "draft" : "edit", {
         revision,
         latest,
-        world: correct(world, id, fields, draft ? 0 : latest, b.checkpoint),
+        world: correct(world, id, fields, draft ? 0 : (input.repairAt ?? latest), b.checkpoint),
       });
     } else if (action === "remove" && id && draft && b.draft) {
       const world = b.draft;

@@ -443,3 +443,125 @@ test("Open d20 counts three rounds once each and respects an explicit house dura
   const between = applyTurn(base, { ...turn, ruleset: "story" }, played);
   assert.equal(between.clock, base.clock + 1);
 });
+
+test("a complete correction repairs a rejected handoff and the next turn can spend the goods", () => {
+  const w = correct(start(), "potion", { holdings: { hero: 1 } }, 1, 1);
+  const both = { ...transfer, moves: [{ ...transfer.moves[0], quantity: 2 }] };
+  const fields = { holdings: { hero: 0, mara: 2 } };
+  const retry = (world: typeof w) => applyTurn(world, handoff, both);
+  assert.throws(() => retry(w));
+  assert.throws(() => retry(correct(w, "potion", { holdings: { hero: 0 } }, 2, 1)));
+  assert.throws(() => retry(correct(w, "potion", fields, 3, 1)));
+  const corrected = correct(w, "potion", fields, 2, 1);
+  const repaired = retry(corrected);
+  const potion = repaired.entries.find((e) => e.id === "potion")!;
+  assert.deepEqual(potion.holdings, { mara: 2 });
+  assert.equal(potion.corrections?.length, 0);
+  assert.equal(repaired.clock, w.clock + 600);
+  const next = applyTurn(
+    repaired,
+    { ...turn, position: 3, turn_id: "t3", content: "Mara drinks one potion." },
+    {
+      entries: [],
+      moves: [{ item: "potion", from: "mara", quantity: 1, evidence: "Mara drinks" }],
+      seconds: 5,
+    },
+  );
+  assert.deepEqual(next.entries.find((e) => e.id === "potion")?.holdings, { mara: 1 });
+  assert.equal(next.clock, w.clock + 605);
+});
+test("new pack members accept one individual wound in their opening exchange", () => {
+  const opening = {
+    ...turn,
+    content: "Three raiders appear. Your arrow wounds the first for 4 damage.",
+  };
+  const group = {
+    id: "raider",
+    name: "Raider",
+    count: 3,
+    stats: "14/14 HP",
+    evidence: "Three raiders",
+    design: { name: "Raider", base: "Raider", traits: "14 HP" },
+  };
+  const injury = {
+    id: "raider-1",
+    kind: "monster",
+    name: "",
+    stats: "10/14 HP",
+    evidence: "wounds the first",
+  };
+  const report = { groups: [group], entries: [injury], moves: [], seconds: 6 };
+  const result = applyTurn(emptyWorld(), opening, report);
+  assert.deepEqual(
+    result.entries.map((e) => [e.name, e.stats]),
+    [
+      ["Raider 1", "10/14 HP"],
+      ["Raider 2", "14/14 HP"],
+      ["Raider 3", "14/14 HP"],
+    ],
+  );
+  assert.equal(result.entries[0].design?.traits, "14 HP");
+  assert.throws(() => applyTurn(emptyWorld(), opening, { ...report, entries: [injury, injury] }));
+  assert.throws(() => applyTurn(emptyWorld(), opening, { ...report, groups: [group, group] }));
+  assert.throws(() =>
+    applyTurn(emptyWorld(), opening, { ...report, entries: [{ ...injury, kind: "item" }] }),
+  );
+});
+test("fall damage after a ten-minute walk does not start combat", () => {
+  const result = applyTurn(
+    start(),
+    {
+      ...handoff,
+      content: "After ten minutes you fall into a pit.",
+      rolls: [{ reason: "Fall damage" }],
+    },
+    { entries: [], moves: [], combatRound: 0, seconds: 600 },
+  );
+  assert.equal(result.clock, 43500);
+  assert.equal(result.combatRound, 0);
+});
+test("gear established before an immediate handoff is counted once", () => {
+  const opening = { ...turn, content: "You carry two flasks. Mara accepts one." };
+  const entries = [
+    {
+      id: "flask",
+      kind: "item",
+      name: "Flask",
+      carriedBy: "hero",
+      carriedQuantity: 2,
+      evidence: "two flasks",
+    },
+  ];
+  const send = { item: "flask", from: "hero", to: "mara", quantity: 1, evidence: "Mara accepts" };
+  for (const moves of [
+    [send],
+    [{ item: "flask", to: "hero", quantity: 2, evidence: "two flasks" }, send],
+  ]) {
+    const w = applyTurn(start(), opening, { entries, moves, seconds: 0 });
+    assert.deepEqual(w.entries.find((e) => e.id === "flask")?.holdings, { hero: 1, mara: 1 });
+  }
+  const pass = applyTurn(start(), opening, {
+    entries: [{ ...entries[0], carriedBy: "mara", carriedQuantity: 1 }],
+    moves: [send],
+    seconds: 0,
+  });
+  assert.deepEqual(pass.entries.find((e) => e.id === "flask")?.holdings, { hero: null, mara: 1 });
+});
+
+test("a repair made during a backlog is ordered before a newer inventory edit", () => {
+  const w = correct(start(), "potion", { holdings: { hero: 1 } }, 1, 1);
+  const later = correct(w, "potion", { holdings: { mara: 1 } }, 3, 1);
+  const repair = correct(later, "potion", { holdings: { hero: 0, mara: 2 } }, 2, 1);
+  assert.deepEqual(view(repair).entries.find((e) => e.id === "potion")?.holdings, { mara: 1 });
+  const fixed = applyTurn(repair, handoff, {
+    ...transfer,
+    moves: [{ ...transfer.moves[0], quantity: 2 }],
+  });
+  assert.deepEqual(fixed.entries.find((e) => e.id === "potion")?.holdings, { mara: 2 });
+  const latest = applyTurn(
+    fixed,
+    { ...turn, position: 3, turn_id: "t3" },
+    { entries: [], moves: [], seconds: 0 },
+  );
+  assert.deepEqual(latest.entries.find((e) => e.id === "potion")?.holdings, { mara: 1 });
+});

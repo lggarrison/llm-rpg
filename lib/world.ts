@@ -52,6 +52,7 @@ export type Report = {
   groups?: Group[];
   combatRound?: number;
   combatEnded?: boolean;
+  safeToReturn?: boolean;
   moves: Move[];
   seconds: number;
   scene?: string;
@@ -203,8 +204,13 @@ export function correct(
     else if (key === "name") check(validText(v, 100) && v.trim());
     else check((key === "detail" || key === "stats") && validText(v));
   }
-  if (latest > checkpoint) (e.corrections ??= []).push({ at: latest, fields });
-  else patch(e, fields);
+  if (latest > checkpoint) {
+    const edits = (e.corrections ??= []);
+    edits.push({ at: latest, fields });
+    // Repairing an earlier turn must preserve later corrections, including
+    // the order of multiple edits made at the same position.
+    edits.sort((a, b) => a.at - b.at);
+  } else patch(e, fields);
   const edited = view(w).entries.find((x) => x.id === id)!;
   validateStock(w, edited);
   return w;
@@ -236,7 +242,7 @@ function elapsed(w: World, r: Report, turn: TurnInfo) {
   const past = w.combatRound ?? 0;
   const house = (turn.rule_draft ?? turn.active_rules)?.trim();
   if (
-    !round &&
+    r.combatRound === undefined &&
     !house &&
     turn.rolls?.some((x) => /\b(attack|strike|damage|melee|ranged)\b/i.test(x.reason))
   )
@@ -283,6 +289,20 @@ function confirmedLoss(reply: string, proof: string, itemName: string) {
   return true;
 }
 
+// Only explicit post-turn counts for every affected holder can replace a
+// conflicting move. A later correction must not affect an earlier exchange.
+function repairedMove(item: RecordEntry, position: number, move: Move) {
+  const corrected = new Set<string>();
+  for (const c of item.corrections ?? []) {
+    if (c.at !== position) continue;
+    for (const [id, amount] of Object.entries(c.fields.holdings ?? {})) {
+      if (amount === null) corrected.delete(id);
+      else corrected.add(id);
+    }
+  }
+  return !!move.from && corrected.has(move.from) && (!move.to || corrected.has(move.to));
+}
+
 export function applyTurn(
   world: World,
   turn: TurnInfo,
@@ -307,23 +327,19 @@ export function applyTurn(
   const evidence = (s: string) =>
     check(validText(s, 350) && citation(s).trim() && exchange.includes(citation(s)));
   const find = (id: string) => w.entries.find((x) => x.id === id);
-  const changed = new Set<string>();
   const gear: Move[] = [];
   const spawned = individuals(r.groups);
+  // Group defaults and a member-specific update are different passes.
+  // Duplicate defaults or duplicate individual updates remain invalid.
+  check(new Set(spawned.map((f) => f.id)).size === spawned.length);
+  check(new Set(r.entries.map((f) => f.id)).size === r.entries.length);
   for (const f of spawned) check(!find(f.id));
   for (const f of [...spawned, ...r.entries]) {
     evidence(f.evidence);
     let e = find(f.id);
     // The checker uses an empty string for unchanged fields on a known record.
     const name = f.name === "" && e ? e.name : f.name;
-    check(
-      safeId(f.id) &&
-        Object.hasOwn(sections, f.kind) &&
-        validText(name, 100) &&
-        name.trim() &&
-        !changed.has(f.id),
-    );
-    changed.add(f.id);
+    check(safeId(f.id) && Object.hasOwn(sections, f.kind) && validText(name, 100) && name.trim());
     if (!e) {
       check(f.kind !== "hero" || !w.entries.some((x) => x.kind === "hero"));
       if (f.kind === "item")
@@ -357,8 +373,8 @@ export function applyTurn(
         f.carriedBy &&
         !Object.hasOwn(e.holdings, f.carriedBy) &&
         !e.depleted?.includes(f.carriedBy) &&
-        !r.moves.some((m) => m.item === e.id) &&
-        !Object.keys(e.holdings).length
+        !r.moves.some((m) => m.item === e.id && m.to === f.carriedBy) &&
+        (!e.unique || !Object.keys(e.holdings).length)
       ) {
         gear.push({
           item: e.id,
@@ -385,7 +401,8 @@ export function applyTurn(
     e.lastSeen = w.clock;
   }
   for (const e of w.entries) if (e.place) check(find(e.place)?.kind === "place");
-  for (const m of [...r.moves, ...gear]) {
+  // Opening holdings exist before any outgoing moves in this exchange.
+  for (const m of [...gear, ...r.moves]) {
     evidence(m.evidence);
     const item = find(m.item);
     check(item?.kind === "item" && (m.from || m.to) && m.from !== m.to);
@@ -398,17 +415,20 @@ export function applyTurn(
         ? !m.from && m.to && !Object.hasOwn(stock, m.to)
         : Number.isSafeInteger(n) && n > 0 && n <= 1000000,
     );
+    if (m.to) check(holder(w, m.to));
     if (m.from) {
       check(holder(w, m.from) && n !== null);
-      check(!item.depleted?.includes(m.from));
       const count = stock[m.from];
+      if (item.depleted?.includes(m.from) || (count != null && count < n)) {
+        check(repairedMove(item, turn.position, m));
+        item.source = turn.turn_id;
+        continue;
+      }
       if (count != null) {
-        check(count >= n);
         balance(item, m.from, count - n);
       } else balance(item, m.from, item.unique ? 0 : null);
     }
     if (m.to) {
-      check(holder(w, m.to));
       if (stock[m.to] !== null) balance(item, m.to, n === null ? null : (stock[m.to] ?? 0) + n);
     }
     item.source = turn.turn_id;
