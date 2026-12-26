@@ -76,6 +76,7 @@ export async function readTurn(
     for (;;) {
       const { done, value: event } = await events.next();
       if (done) break;
+      if (event.type === "paused") return "reload";
       if (event.type === "done" || event.type === "error") {
         terminal = true;
         // A title request can still add a charge after the first reply.

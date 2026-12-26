@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { authenticated, body, failure, history, json, Problem } from "@/lib/server";
 import { campaignName, idPattern, maxAction, maxTitle, type StreamEvent } from "@/lib/types";
-import { nameCampaign, narrate } from "@/lib/dungeon-master";
+import { nameCampaign, narrate, ReplyLimit } from "@/lib/dungeon-master";
 import { isModel } from "@/lib/models";
 import { usageLog } from "@/lib/usage-log";
 import { validRevision, type Mode } from "@/lib/rules";
@@ -70,9 +70,17 @@ export async function DELETE(request: Request, { params }: Context) {
 export async function POST(request: Request, { params }: Context) {
   try {
     const { id } = await params;
-    const { turn, action, previous, rules_revision, decision = null } = await body(request);
+    const {
+      turn,
+      action,
+      previous,
+      rules_revision,
+      decision = null,
+      shorter = false,
+    } = await body(request);
     if (
       !validRevision(rules_revision) ||
+      typeof shorter !== "boolean" ||
       (decision !== null && decision !== "switch" && decision !== "keep") ||
       !idPattern.test(id) ||
       typeof turn !== "string" ||
@@ -87,6 +95,19 @@ export async function POST(request: Request, { params }: Context) {
     const { db } = await authenticated();
     if (!process.env.OPENAI_API_KEY)
       throw new Problem(503, "The Dungeon Master needs an OpenAI connection.");
+    // A short retry may only claim an existing turn. The RPC handles a
+    // concurrent completion without starting another model request.
+    if (shorter) {
+      const { data, error } = await db
+        .from("messages")
+        .select("turn_id")
+        .eq("campaign_id", id)
+        .eq("turn_id", turn)
+        .eq("role", "assistant")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Problem(409, "The campaign changed. Reopen it to continue.");
+    }
     const claim = randomUUID();
     const { data: state, error } = await db.rpc("mistlock_begin", {
       game: id,
@@ -165,11 +186,13 @@ export async function POST(request: Request, { params }: Context) {
             reserve,
             messages: log,
             saved: pending.rolls,
+            partial: pending.content,
+            shorter,
             rules: pending.ruleset
               ? {
                   mode: pending.ruleset,
                   text: rule_draft ?? active_rules,
-                  recover: recover_rules && !pending.rolls.length,
+                  recover: recover_rules && !pending.rolls.length && !pending.content,
                   decision: pending.decision,
                 }
               : null,
@@ -201,14 +224,36 @@ export async function POST(request: Request, { params }: Context) {
           // Only the attempt that committed the first reply can name the campaign.
           if (log.length === 1) opening = [log[0].content, content];
         } catch (e) {
-          await update({ started_at: new Date(0).toISOString() }).catch(() => {});
-          const tooLong = e instanceof Error && "code" in e && e.code === "context_length_exceeded";
-          emit({
-            type: "error",
-            message: tooLong
-              ? "This campaign is too long for the DM’s current memory. Your history is safe."
-              : "The reply was interrupted. Retry to use the same saved rolls.",
-          });
+          const release = { started_at: new Date(0).toISOString() };
+          let paused = false;
+          if (e instanceof ReplyLimit && e.content) {
+            // Leave the turn pending. Only the current attempt can save its
+            // text, and a second pause must preserve any earlier staged edit.
+            try {
+              await update({
+                ...release,
+                content: e.content,
+                ...(e.draft !== null && { rule_draft: e.draft }),
+              });
+              paused = true;
+            } catch {
+              // Never promise a continuation if the save failed.
+            }
+          }
+          if (paused) emit({ type: "paused" });
+          else {
+            await update(release).catch(() => {});
+            const tooLong =
+              e instanceof Error && "code" in e && e.code === "context_length_exceeded";
+            emit({
+              type: "error",
+              message: tooLong
+                ? "This campaign is too long for the DM’s current memory. Your history is safe."
+                : e instanceof ReplyLimit
+                  ? "The reply reached its length limit. No further text was saved."
+                  : "The reply was interrupted. Your saved rolls are unchanged.",
+            });
+          }
         }
         try {
           if (opening) {

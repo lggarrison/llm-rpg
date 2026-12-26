@@ -16,7 +16,7 @@ Use the button above the opening message or choose **Campaign settings → RPG r
 | Custom · DM suggests | You can introduce a rule or accept a suggestion in chat. Reply **Approve** or **✓** to adopt the suggestion and resume the action. You can decline it or propose changes instead. |
 | Custom · DM decides | The DM can invent and apply a rule immediately. You can still add your own. |
 
-Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn**, finish that reply first.
+Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn** or **Continue reply**, finish that reply first.
 
 The DM reconciles progression across modes. Suppose you drink a potion in No rules. The wound closes in the story. When you return to Open d20, the DM should account for healing and keep the potion spent. The [simulated turn tests](../tests/turn.test.ts) verify what the model receives. The [live scenarios](../tests/live-rulesets.ts) check sample rulings, rule changes and dice across all five modes. Actual rulings can vary.
 
@@ -41,6 +41,21 @@ After the first reply, you can keep playing while GPT-6 Luna suggests a title fr
 The [DM instructions](../lib/dungeon-master.ts) invite the player to shape a hero through conversation. The server sends the full saved conversation with each new action. That keeps small details such as a promise to an NPC available while we [measure cache reuse](ai-costs.md#measure-cache-reuse). A summary could omit a clue the player later needs.
 
 The DM interprets the active list, rules, modifiers and consequences alongside the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
+
+## How much the DM writes
+
+The [DM instructions](../lib/dungeon-master.ts) ask for about 20–50 words for a quick answer, 70–150 for a scene, 50–100 for combat or loot and 150–250 for detail on request. These are flexible targets for the whole reply across all five modes. Each model call still has a limit of 2,400 output tokens, including reasoning. The [turn tests](../tests/turn.test.ts) check the instructions and limit. Actual replies vary.
+
+If you read an entire lighthouse manual, expect a summary you can act on right away. If you search the keeper’s desk, the DM should keep the two potions, the brass key and the warning that turning it sounds an alarm. You can ask about any detail.
+
+## Finish an interrupted reply
+
+The [game](../components/game.tsx) checks the saved turn after an interruption. Reopening the campaign costs nothing. Each choice below can start a [paid request](ai-costs.md#read-the-cost-log) with the same DM, action, rules and recorded rolls.
+
+- **Continue reply** picks up from saved narration. The [turn route](../app/api/campaigns/%5Bid%5D/route.ts) saves partial text only when the model confirms a length cutoff and the final narration matches the stream. Continuing appends to the same reply and cannot roll again or change rules. If it stops again, you can continue from the last successful save.
+- **Retry turn** asks for another answer when there is no saved narration. **Retry with a shorter reply** asks for the essentials in about 60 words or fewer for this attempt only. Both work on older interrupted turns, even when the cause is unknown.
+
+Unsaved text can disappear after a disconnect. If the answer already finished, the game loads it. If the server is unreachable, choose **Reconnect** to check again. The [browser test](../tests/browser.mjs) simulates a failed continuation and a lost response after a successful save.
 
 ## Recover an interrupted roll
 

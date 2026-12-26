@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import OpenAI from "openai";
-import { narrate, rollDice } from "../lib/dungeon-master";
+import { narrate, ReplyLimit, rollDice } from "../lib/dungeon-master";
 import { readTurn } from "../lib/client";
 import { usageLog } from "../lib/usage-log";
 import { createClient } from "@supabase/supabase-js";
@@ -40,6 +40,7 @@ function dm(...responses: object[][]) {
 }
 type Payload = {
   input: { role: string; content: string; output?: string }[];
+  max_output_tokens: number;
   tools: { name: string }[];
   tool_choice: string;
 };
@@ -116,6 +117,178 @@ test("partial streams never finish the turn", async () => {
     /interrupted/,
   );
 });
+
+const limited = {
+  type: "response.incomplete",
+  response: {
+    incomplete_details: { reason: "max_output_tokens" },
+    usage: { input_tokens: 120, output_tokens: 2400 },
+    output: [
+      { type: "reasoning" },
+      {
+        type: "message",
+        phase: "final_answer",
+        content: [{ type: "output_text", text: text.delta }],
+      },
+    ],
+  },
+};
+
+test("each ruleset gets pacing guidance and the same output budget, including after dice", async () => {
+  const inspect = ({ input, max_output_tokens }: Payload) => {
+    assert.equal(max_output_tokens, 2400);
+    const guide = input[0].content;
+    assert.match(guide, /20–50 words for quick questions/);
+    assert.match(guide, /70–150 for normal play/);
+    assert.match(guide, /50–100 for combat or loot/);
+    assert.match(guide, /150–250/);
+    assert.match(guide, /every reward, quantity, effect, clue and consequence/);
+    assert.doesNotMatch(guide, /offer to continue|one section at a time/);
+  };
+  for (const mode of ["story", "player", "suggest", "dm"] as const) {
+    await narrate(
+      { ...options, rules: { mode, text: "" } },
+      inspecting(inspect, [text, complete([])]),
+    );
+  }
+  await narrate(options, inspecting(inspect, [complete([call])], [text, complete([])]));
+});
+
+test("a shorter retry keeps the action and rolls, and its instruction lasts one attempt", async () => {
+  const roll = rollDice(JSON.stringify(args), () => 13);
+  const turn = { ...options, saved: [roll] };
+  const requests: Payload[] = [];
+  const client = inspecting(
+    (p) => requests.push(p),
+    [text, complete([])],
+    [text, complete([])],
+    [text, complete([])],
+  );
+  await narrate({ ...turn, shorter: true }, client);
+  await narrate(turn, client);
+  await narrate({ ...turn, shorter: true, rules: null }, client);
+  for (const { input, tool_choice, max_output_tokens } of requests) {
+    assert.equal(max_output_tokens, 2400);
+    assert.equal(tool_choice, "none");
+    assert.deepEqual(
+      input.filter((m) => m.role === "user"),
+      [{ role: "user", content: action.content }],
+    );
+    assert.deepEqual(JSON.parse(input.at(-1)!.output!), roll);
+  }
+  assert.match(requests[0].input[2].content, /this retry only/i);
+  assert.equal(requests[0].input[2].role, "developer");
+  assert.deepEqual(
+    requests[1].input,
+    requests[0].input.filter((_, i) => i !== 2),
+  );
+  assert.match(requests[2].input[0].content, /familiar 5e/);
+  assert.match(requests[2].input[2].content, /this retry only/i);
+});
+
+test("a length-limited answer pauses with its text and usage until the player continues", async () => {
+  const outputs: (number | null)[] = [];
+  const turn = {
+    ...options,
+    messages: [{ ...action, content: "Teach me every signal in the lighthouse manual." }],
+  };
+  await assert.rejects(
+    narrate(
+      {
+        ...turn,
+        reserve: async () => (usage) => {
+          outputs.push(usage.output_tokens);
+        },
+        onRules: () => assert.fail("A paused turn cannot publish changes"),
+      },
+      dm([text, limited]),
+    ),
+    { name: "ReplyLimit", content: text.delta, draft: null },
+  );
+  assert.deepEqual(outputs, [2400]);
+
+  const rest = " At the top, the lamp flashes twice.";
+  const streamed: string[] = [];
+  const result = await narrate(
+    {
+      ...turn,
+      partial: text.delta,
+      emit: (event) => {
+        if (event.type === "text") streamed.push(event.text);
+      },
+    },
+    inspecting(
+      ({ input, tool_choice }) => {
+        assert.equal(tool_choice, "none");
+        assert.deepEqual(input.slice(1, -1), [
+          { role: "user", content: turn.messages[0].content },
+          { role: "assistant", content: text.delta },
+        ]);
+        assert.equal(input.at(-1)?.role, "developer");
+        assert.match(input.at(-1)!.content, /continue/i);
+      },
+      [{ ...text, delta: rest }, complete([])],
+    ),
+  );
+  assert.equal(result, text.delta + rest);
+  assert.equal(streamed.join(""), result);
+});
+
+test("only final narration confirmed by the length limit event can be resumed", async () => {
+  const refusal = { type: "message", content: [{ type: "refusal", refusal: "Declined" }] };
+  const answer = limited.response.output[1];
+  for (const output of [
+    [answer, call],
+    [refusal],
+    [{ ...answer, phase: "commentary" }],
+    [{ ...answer, content: [] }],
+    [{ ...answer, content: [{ type: "output_text", text: "Different text" }] }],
+  ]) {
+    await assert.rejects(
+      narrate(options, dm([text, { ...limited, response: { ...limited.response, output } }])),
+      { name: "ReplyLimit", content: null, draft: null },
+    );
+  }
+  const filtered = { ...limited.response, incomplete_details: { reason: "content_filter" } };
+  await assert.rejects(
+    narrate(options, dm([text, { ...limited, response: filtered }])),
+    /Interrupted/,
+  );
+  await assert.rejects(narrate(options, dm([limited])), { name: "ReplyLimit", content: null });
+});
+
+test("a cutoff cannot skip a required roll or publish an unfinished edit", async () => {
+  const rules = { mode: "dm" as const, text: "" };
+  const turn = { ...options, rules, onRules: () => assert.fail("Still pending") };
+  const change = edit("dm", "", stealth, "", true);
+  await assert.rejects(narrate(turn, dm([complete([change])], [text, limited])), {
+    name: "ReplyLimit",
+    content: null,
+    draft: null,
+  });
+  await assert.rejects(
+    narrate(turn, dm([complete([change])], [complete([call])], [text, limited])),
+    { name: "ReplyLimit", content: text.delta, draft: stealth },
+  );
+});
+
+test("continuing a paused reply cannot roll or edit rules again", async () => {
+  const turn = { ...options, partial: text.delta, saveRolls: async () => assert.fail() };
+  for (const tool of [call, edit("player", action.content)]) {
+    await assert.rejects(narrate(turn, dm([complete([tool])])), /Tools unavailable/);
+  }
+  await assert.rejects(narrate(turn, dm([complete([])])), /Unfinished/);
+});
+
+test("a second length limit keeps the earlier text too", async () => {
+  const turn = { ...options, partial: "You find a ladder. " };
+  await assert.rejects(narrate(turn, dm([text, limited])), (error) => {
+    assert.ok(error instanceof ReplyLimit);
+    assert.equal(error.content, turn.partial + text.delta);
+    return true;
+  });
+});
+
 test("a lost stream requests a cost refresh on EOF and on read errors", async () => {
   for (const stream of [
     new Response(""),
@@ -203,6 +376,10 @@ test("retrying an already saved turn refreshes costs without re-streaming it", a
   );
   assert.equal(status, "reload");
   assert.equal(refreshes, 1);
+});
+test("a saved pause reloads the pending reply instead of announcing completion", async () => {
+  const stream = new Response('{"type":"paused"}\n');
+  assert.equal(await readTurn(stream, () => assert.fail()), "reload");
 });
 test("a resumed reply has the original dice and cannot request replacements", async () => {
   const roll = rollDice(JSON.stringify(args), () => 12);

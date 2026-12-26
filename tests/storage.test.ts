@@ -276,13 +276,24 @@ test("rules upgrade, private choices, atomic switching and staged edits across r
       rule_draft: null,
       rolls: [],
     });
+    const firstAttempt = (await first("select attempt from messages where status='pending'"))
+      .attempt;
     await db.exec(
-      `update messages set rule_draft='Sneak on 4+',rolls='[{"values":[4],"adjudication":"4+"}]',started_at='epoch' where status='pending'`,
+      `update messages set content='The gate',rule_draft='Sneak on 4+',rolls='[{"values":[4],"adjudication":"4+"}]',started_at='epoch' where status='pending'`,
     );
     await assert.rejects(db.exec("update campaigns set ruleset='story'"), /Finish this turn/);
     await assert.rejects(db.exec("update campaigns set custom_rules='5+'"), /Finish this turn/);
     assert.equal((await settings()).custom_rules, "");
     assert.equal(await begin(1), "ready");
+    assert.equal(await begin(1), "busy");
+    const late = await db.query(
+      "update messages set content='Stale ending' where attempt=$1 and status='pending' returning content",
+      [firstAttempt],
+    );
+    assert.deepEqual(late.rows, []);
+    assert.deepEqual(await first("select content from messages where status='pending'"), {
+      content: "The gate",
+    });
     assert.deepEqual(await pending(), {
       ruleset: "dm",
       rules_revision: 1,
