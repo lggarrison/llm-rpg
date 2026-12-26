@@ -27,6 +27,9 @@ export type TurnInfo = {
   content: string;
   ruleset?: Mode | null;
   action?: string;
+  rolls?: { reason: string }[];
+  active_rules?: string | null;
+  rule_draft?: string | null;
 };
 type Fact = {
   id: string;
@@ -39,10 +42,16 @@ type Fact = {
   unique?: boolean;
   evidence: string;
   design?: Design | null;
+  carriedBy?: string;
+  carriedQuantity?: number | null;
 };
+type Group = Omit<Fact, "kind"> & { count: number };
 type Move = { item: string; from?: string; to?: string; quantity: number | null; evidence: string };
 export type Report = {
   entries: Fact[];
+  groups?: Group[];
+  combatRound?: number;
+  combatEnded?: boolean;
   moves: Move[];
   seconds: number;
   scene?: string;
@@ -201,6 +210,79 @@ export function correct(
   return w;
 }
 
+// The DM may describe a pack together. Expand its shared initial stats once.
+// Later updates address individual IDs, including the first creature.
+function individuals(groups: Group[] = []): Fact[] {
+  return groups.flatMap(({ count, ...group }) => {
+    check(Number.isInteger(count) && count >= 1 && count <= 40 && safeId(group.id));
+    return Array.from({ length: count }, (_, i) => ({
+      ...group,
+      kind: "monster",
+      id: group.id + "-" + (i + 1),
+      name: group.name + " " + (i + 1),
+    }));
+  });
+}
+
+// Count a round on its first resolved action. Later turns in the same round
+// share that time even if the checker estimates six seconds again.
+function elapsed(w: World, r: Report, turn: TurnInfo) {
+  if (turn.ruleset !== "d20") {
+    if (w.combatRound) w.combatRound = 0;
+    return r.seconds;
+  }
+  let round = r.combatRound ?? 0;
+  check(Number.isInteger(round) && round >= 0 && round <= 1000);
+  const past = w.combatRound ?? 0;
+  const house = (turn.rule_draft ?? turn.active_rules)?.trim();
+  if (
+    !round &&
+    !house &&
+    turn.rolls?.some((x) => /\b(attack|strike|damage|melee|ranged)\b/i.test(x.reason))
+  )
+    round = past || 1;
+  w.combatRound = r.combatEnded ? 0 : round || past;
+  if (!round) return r.seconds;
+  const advanced = round - (round < past ? 0 : past);
+  if (!advanced) return 0;
+  return house && r.seconds ? r.seconds : 6 * advanced;
+}
+
+// Only the reply can establish that an item left play. A change of pocket,
+// a possible action or a player's request never spends a stack.
+function confirmedLoss(reply: string, proof: string, itemName: string) {
+  const offset = reply.indexOf(proof);
+  if (offset < 0) return false;
+  const nearby =
+    reply
+      .slice(0, offset)
+      .split(/[.!?;\n]/)
+      .at(-1)!
+      .slice(-50) + proof;
+  if (
+    /\b(?:can|could|may|might|would|will|before|unless|if|not|never|still have|unspent|tries to|attempts? to|queued)\b|n['’]t\b/.test(
+      nearby,
+    )
+  )
+    return false;
+  // A quoted item name alone does not establish consumption.
+  if (
+    /\bpotion\b/i.test(itemName) &&
+    !/\b(?:drinks?|drinking|drank|drunk|drains?|drained|swallows?|swallowed|consumes?|consumed|uses?|used|spends?|spent|empties|shatters?|breaks?|lost|loses?|quaffs?|guzzles?|downs?|administers?|pours?|tips?)\b/.test(
+      proof,
+    )
+  )
+    return false;
+  if (
+    /\b(?:pocket|pockets|pocketed|draws?|stows?|holds?|pulls?|retrieves?|takes? out)\b/.test(
+      proof,
+    ) &&
+    !/\b(?:drinks?|drank|swallows?|consumes?|uses? up|quaffs?)\b/.test(proof)
+  )
+    return false;
+  return true;
+}
+
 export function applyTurn(
   world: World,
   turn: TurnInfo,
@@ -216,8 +298,9 @@ export function applyTurn(
       r.seconds >= 0 &&
       r.seconds <= 315360000,
   );
-  check(Number.isSafeInteger(w.clock + r.seconds));
-  w.clock += r.seconds;
+  const duration = elapsed(w, r, turn);
+  check(Number.isSafeInteger(w.clock + duration));
+  w.clock += duration;
   const citation = (s: string) =>
     normalize(s).replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[*_`]/g, "");
   const exchange = citation(turn.content + "\n" + (turn.action ?? ""));
@@ -225,7 +308,10 @@ export function applyTurn(
     check(validText(s, 350) && citation(s).trim() && exchange.includes(citation(s)));
   const find = (id: string) => w.entries.find((x) => x.id === id);
   const changed = new Set<string>();
-  for (const f of r.entries) {
+  const gear: Move[] = [];
+  const spawned = individuals(r.groups);
+  for (const f of spawned) check(!find(f.id));
+  for (const f of [...spawned, ...r.entries]) {
     evidence(f.evidence);
     let e = find(f.id);
     // The checker uses an empty string for unchanged fields on a known record.
@@ -267,6 +353,20 @@ export function applyTurn(
     if (f.kind === "item") {
       if (f.unique) e.unique = true;
       e.holdings ??= {};
+      if (
+        f.carriedBy &&
+        !Object.hasOwn(e.holdings, f.carriedBy) &&
+        !e.depleted?.includes(f.carriedBy) &&
+        !r.moves.some((m) => m.item === e.id) &&
+        !Object.keys(e.holdings).length
+      ) {
+        gear.push({
+          item: e.id,
+          to: f.carriedBy,
+          quantity: f.carriedQuantity === undefined ? 1 : f.carriedQuantity,
+          evidence: f.evidence,
+        });
+      }
     }
     if (f.kind === "rule") {
       const ref = sources.find((s) => normalize(s.topic) === normalize(name) && s.page);
@@ -285,10 +385,12 @@ export function applyTurn(
     e.lastSeen = w.clock;
   }
   for (const e of w.entries) if (e.place) check(find(e.place)?.kind === "place");
-  for (const m of r.moves) {
+  for (const m of [...r.moves, ...gear]) {
     evidence(m.evidence);
     const item = find(m.item);
     check(item?.kind === "item" && (m.from || m.to) && m.from !== m.to);
+    if (m.from && !m.to && !confirmedLoss(citation(turn.content), citation(m.evidence), item.name))
+      continue;
     const stock = (item.holdings ??= {});
     const n = m.quantity;
     check(
@@ -380,6 +482,7 @@ export function mergeDraft(draft: World, current: World): World {
       if (v.departure != null) v.departure += old.clock;
     }
   } else if (old.scene) w.scene = ids.get(old.scene);
+  if (!current.clock && !current.entries.length) w.combatRound = old.combatRound;
   w.clock += old.clock;
   w.visits = [...earlier, ...w.visits];
   return w;

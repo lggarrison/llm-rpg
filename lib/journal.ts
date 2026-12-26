@@ -32,7 +32,13 @@ export type Visit = {
   departure?: number | null;
   observation: string;
 };
-export type Journal = { clock: number; scene?: string | null; entries: Entry[]; visits: Visit[] };
+export type Journal = {
+  clock: number;
+  combatRound?: number;
+  scene?: string | null;
+  entries: Entry[];
+  visits: Visit[];
+};
 export type Book = {
   world: Journal;
   revision: number;
@@ -55,6 +61,7 @@ export function storyTime(time: number) {
     (hours % 12 || 12) +
     ":" +
     String(Math.floor(time / 60) % 60).padStart(2, "0") +
+    (time % 60 ? ":" + String(time % 60).padStart(2, "0") : "") +
     (hours < 12 ? " AM" : " PM")
   );
 }

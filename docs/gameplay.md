@@ -46,6 +46,10 @@ The [journal service](../lib/journal-service.ts) adds relevant facts and compati
 
 In the chat header, open the [journal](../components/journal.tsx). Choose Hero, Items, People, Creatures, Places or Rules, or search your discoveries. **View source turn** returns to the exchange. Open a place to see visits in story time. A week away from your browser takes no game time. A five-hour wait can change who is on duty. A last sighting records what you saw then.
 
+In Open d20, the journal shows seconds and the current combat round. When a round begins, the clock counts its [six seconds](https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf#page=13) once across all participants. A different duration can come from a house rule. A pack can share a design while [each member has its own wounds](../lib/world.ts). The journal records a last known place, so a sighting in the same room alone cannot establish melee reach.
+
+Look under **Items** for confirmed weapons, armor and ammunition. Drawing or pocketing a potion keeps it in the same inventory. A handoff changes the holder. Drinking it removes one. [Journal tests](../tests/world.test.ts) cover these changes and a round split across several replies.
+
 Between turns, use the pencil to correct an entry. An empty item count means unknown. Zero removes a holding. The next action uses saved corrections. If another tab changed the entry, compare your draft with the latest version before saving. Use **Manage rules** to change the active rules. [Browser scenarios](../tests/browser.mjs) exercise the journal on desktop and mobile.
 
 A [separate model request](../lib/journal-check.ts) checks each completed exchange. An interrupted reply waits for completion. If **Journal catching up** appears, you can continue. The game retries during play or you can select **Retry check**. Reopening alone never starts a model request. [Inventory tests](../tests/world.test.ts) cover a late update after a correction.
@@ -84,6 +88,8 @@ Imagine you try to vault a gate. The server saves a **19**, then your connection
 - Your new DM takes over when you send the next action.
 
 The [dice tool](../lib/dungeon-master.ts) rolls on the server. When a turn already has saved dice, the server supplies those rolls to the DM and disables new rolls for that reply. The [chat client](../components/game.tsx) reuses the turn ID and reloads the saved messages after a retry, even if the first response never reached the browser.
+
+For a fresh Open d20 attack, the [DM receives earlier dice as past results](../lib/play-rules.ts). If it claims the roller is unavailable on a recognized English combat command, the server can hold back that answer and request a roll once before completing the turn. This can add a paid DM request. A question about a missing modifier can still pause play. The player can always check the actual dice in the conversation.
 
 [Turn tests](../tests/turn.test.ts) check that rolls are saved before display and cannot be replaced on recovery. The [storage test](../tests/storage.test.ts) checks model selection across retries. The [browser test](../tests/browser.mjs) checks the recovered 19 appears without a manual refresh.
 

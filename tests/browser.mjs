@@ -44,7 +44,8 @@ try {
   let continuationAttempts = 0;
   const journal = {
     world: {
-      clock: 42900,
+      clock: 42912,
+      combatRound: 2,
       scene: "gate",
       visits: [],
       entries: [
@@ -477,6 +478,8 @@ try {
   assert.equal(preference, "d20");
   await snap("conversation");
   await button("Campaign journal").click();
+  await page.getByText("Day 1 · 11:55:12 AM", { exact: true }).waitFor();
+  await page.getByText("Round 2", { exact: true }).waitFor();
   await page.getByText("Inventory · Healing potion × 2").waitFor();
   await button("Items").click();
   await button("Edit Healing potion").click();
@@ -588,6 +591,7 @@ try {
     .waitFor();
   await snap("mobile-thread");
   await button("Campaign journal").click();
+  await page.getByText("Round 2", { exact: true }).waitFor();
   await page.getByText("Inventory · Healing potion × 3").waitFor();
   await page.getByRole("searchbox", { name: "Search journal" }).fill("broken lock");
   await page.getByRole("heading", { name: "Sea gate" }).waitFor();

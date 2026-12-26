@@ -14,6 +14,7 @@ create table mistlock.books (
   edition text not null default '5.2.1',
   clock bigint not null default 0 check (clock >= 0),
   scene text,
+  combat_round integer not null default 0 check (combat_round between 0 and 1000),
   checkpoint bigint not null default 0,
   boundary bigint not null default 0,
   choice text not null default 'live' check (choice in ('live','offer','scan','review')),
@@ -90,7 +91,8 @@ begin
   if jsonb_typeof(w->'entries') is distinct from 'array' or
     jsonb_array_length(w->'entries') <> (select count(distinct e->>'id') from jsonb_array_elements(w->'entries') e)
   then raise exception 'Invalid journal'; end if;
-  update mistlock.books set clock=(w->>'clock')::bigint,scene=w->>'scene' where game=g;
+  update mistlock.books set clock=(w->>'clock')::bigint,scene=w->>'scene',
+    combat_round=coalesce((w->>'combatRound')::integer,0) where game=g;
   insert into mistlock.entries as old (game,kind,id,facts)
     select g,e->>'kind',e->>'id',e-'holdings' from jsonb_array_elements(w->'entries') e
     on conflict(game,kind,id) do update set facts=excluded.facts where old.facts<>excluded.facts;
@@ -116,7 +118,7 @@ begin
 end $$;
 
 create function mistlock.world(g uuid) returns jsonb language sql stable set search_path = '' as $$
-select jsonb_build_object('clock',b.clock,'scene',b.scene,'entries',coalesce((
+select jsonb_build_object('clock',b.clock,'combatRound',b.combat_round,'scene',b.scene,'entries',coalesce((
   select jsonb_agg(case when e.kind='item' then e.facts || jsonb_build_object('holdings',coalesce((
       select jsonb_object_agg(i.holder,i.quantity) from mistlock.inventory i
       where i.game=g and i.item=e.id),'{}')) else e.facts end order by e.id)

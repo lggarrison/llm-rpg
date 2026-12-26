@@ -184,6 +184,16 @@ type Turn = {
   signal: AbortSignal;
 };
 
+// Only retry a tool outage. A missing modifier or an undecided target can
+// legitimately stop play and should never trigger a forced roll.
+function reportsDiceOutage(prose: string) {
+  const resource =
+    /\b(?:dice|roller|roll_dice)\b.{0,60}\b(?:unavailable|offline|isn['’]t available|not available|disabled|missing)\b/i;
+  const access =
+    /\b(?:can['’]t|cannot|unable to|no access to)\s+(?:(?:access|use|call)\s+)?(?:the\s+)?(?:dice roller|dice tool|roll_dice)\b/i;
+  return resource.test(prose) || access.test(prose);
+}
+
 export async function narrate(
   {
     model,
@@ -258,13 +268,32 @@ export async function narrate(
     // The client replaces its pending bubble on retry, even after a lost response.
     emit({ type: "text", text: partial });
   }
+  // Validate an attempted combat action before streaming an erroneous pause.
+  // A normal question or a resumed roll must never force another throw.
+  const intent = messages.at(-1)?.content.trim() ?? "";
+  const combatAction =
+    rules?.mode === "d20" &&
+    !saved.length &&
+    !partial &&
+    !intent.includes("?") &&
+    /^(?:(?:i|we)\s+)?(?:attack|strike|hit|shoot|swing|fight|drink|quaff|roll|cast|slash|stab|fire)\b/i.test(
+      intent,
+    );
+  let recoveredDice = false;
   let prose = partial;
   let nextParagraph = false;
   // Tool requests and narration belong to the same player turn.
   for (let round = 0; round < 9; round++) {
     signal.throwIfAborted();
     const tools: FunctionTool[] = [];
-    if (rules && !rolls.length && !rules.decision && draft === null && !rejectedEdit)
+    if (
+      rules &&
+      !rolls.length &&
+      !rules.decision &&
+      draft === null &&
+      !rejectedEdit &&
+      !rollRequired
+    )
       tools.push(proposeTool);
     const review =
       round === 0 && rules?.mode === "d20" && rules.recover && !saved.length && !partial;
@@ -313,6 +342,11 @@ export async function narrate(
       let next = false;
       let completed = false;
       const roundStart = prose.length;
+      const hold = combatAction && !rolls.length && !rejectedEdit && !required;
+      const flush = () => {
+        if (hold && prose.length > roundStart)
+          emit({ type: "text", text: prose.slice(roundStart) });
+      };
       for await (const event of stream) {
         if (
           event.type === "response.completed" ||
@@ -323,15 +357,17 @@ export async function narrate(
         if (event.type === "response.incomplete") {
           if (event.response.incomplete_details?.reason !== "max_output_tokens")
             throw new Error("Interrupted");
-          if (!required && confirmedNarration(event.response, prose.slice(roundStart)))
+          if (!required && confirmedNarration(event.response, prose.slice(roundStart))) {
+            flush();
             throw new ReplyLimit(prose, draft);
+          }
           throw new ReplyLimit();
         }
         if (event.type === "response.output_text.delta" && !required) {
           const text = (nextParagraph ? "\n\n" : "") + event.delta;
           nextParagraph = false;
           prose += text;
-          emit({ type: "text", text });
+          if (!hold) emit({ type: "text", text });
         }
         if (event.type === "response.completed") {
           completed = true;
@@ -352,6 +388,25 @@ export async function narrate(
               input.push(item);
           }
           const calls = event.response.output.filter((item) => item.type === "function_call");
+          if (
+            hold &&
+            !calls.length &&
+            !recoveredDice &&
+            tools.some((t) => t.name === "roll_dice") &&
+            reportsDiceOutage(prose.slice(roundStart))
+          ) {
+            prose = prose.slice(0, roundStart);
+            recoveredDice = true;
+            rollRequired = true;
+            input.push({
+              role: "developer",
+              content:
+                "The dice tool is available. Resolve the pending action in initiative order starting with the next required roll. Do not repeat any prior completed rolls.",
+            });
+            next = true;
+            continue;
+          }
+          flush();
           if (required && (calls.length !== 1 || !tools.some((t) => t.name === calls[0].name)))
             throw new Error("Missing required tool call");
           if (calls.length > 1 && calls.some((call) => call.name === "propose_ruleset"))

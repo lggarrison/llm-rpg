@@ -118,6 +118,7 @@ test("a unique sword can be left in a room and reclaimed but never duplicated", 
     start(),
     { ...handoff, content: "Finn finds the Dawnblade." },
     {
+      combatRound: 0,
       entries: [
         { kind: "item", id: "blade", name: "Dawnblade", unique: true, evidence: "the Dawnblade" },
       ],
@@ -267,4 +268,178 @@ test("a reusable variant excludes injuries, names and private details", () => {
   assert.equal(asset?.name, "Bell Zombie");
   assert.doesNotMatch(JSON.stringify(asset), /Injured|Warden|HP 2|secret/);
   assert.equal(templateFor(design, null, "d20:5.2.1"), null);
+});
+
+test("pocketing, drawing and attempted use never spend a potion", () => {
+  const held = applyTurn(start(), handoff, transfer);
+  for (const content of [
+    "Mara pockets the potion.",
+    "Mara pulls out the potion.",
+    "Mara does not drink the potion.",
+    "Mara can drink the potion next round.",
+  ]) {
+    const w = applyTurn(
+      held,
+      { ...turn, action: "drink potion", content },
+      {
+        entries: [],
+        seconds: 0,
+        moves: [{ item: "potion", from: "mara", quantity: 1, evidence: content }],
+      },
+    );
+    assert.deepEqual(w.entries.find((e) => e.id === "potion")?.holdings, { hero: 1, mara: 1 });
+  }
+  const drunk = applyTurn(
+    held,
+    { ...turn, content: "Mara drinks the potion and recovers." },
+    {
+      entries: [],
+      seconds: 0,
+      moves: [{ item: "potion", from: "mara", quantity: 1, evidence: "Mara drinks the potion" }],
+    },
+  );
+  assert.deepEqual(drunk.entries.find((e) => e.id === "potion")?.holdings, { hero: 1 });
+});
+test("one creature design creates distinct combatants, gear and a six-second combat tick", () => {
+  const group = applyTurn(
+    start(),
+    { ...handoff, content: "Three raiders emerge. You wear scale mail and carry a greatsword." },
+    {
+      groups: [
+        {
+          id: "raider",
+          name: "Raider",
+          count: 3,
+          stats: "27/27 HP",
+          detail: "",
+          place: "vault",
+          evidence: "Three raiders",
+          design: null,
+        },
+      ],
+      entries: [
+        {
+          id: "mail",
+          kind: "item",
+          name: "Scale mail",
+          carriedBy: "hero",
+          evidence: "wear scale mail",
+        },
+        {
+          id: "blade",
+          kind: "item",
+          name: "Greatsword",
+          carriedBy: "hero",
+          evidence: "carry a greatsword",
+        },
+      ],
+      moves: [],
+      seconds: 0,
+    },
+  );
+  const attack = applyTurn(
+    group,
+    {
+      ...handoff,
+      position: 3,
+      turn_id: "t3",
+      content: "The second raider drops to 24/27 HP. You wield the greatsword.",
+      rolls: [{ reason: "Raider attack" }, { reason: "Greatsword damage" }],
+    },
+    {
+      entries: [
+        { id: "raider-2", kind: "monster", name: "", stats: "24/27 HP", evidence: "24/27 HP" },
+        {
+          id: "blade",
+          kind: "item",
+          name: "Greatsword",
+          carriedBy: "hero",
+          evidence: "wield the greatsword",
+        },
+      ],
+      seconds: 0,
+      moves: [],
+    },
+  );
+  assert.deepEqual(
+    attack.entries.filter((e) => e.kind === "monster").map((e) => [e.name, e.stats]),
+    [
+      ["Raider 1", "27/27 HP"],
+      ["Raider 2", "24/27 HP"],
+      ["Raider 3", "27/27 HP"],
+    ],
+  );
+  for (const name of ["blade", "mail"])
+    assert.deepEqual(attack.entries.find((e) => e.id === name)?.holdings, { hero: 1 });
+  assert.equal(attack.clock, 42906);
+  assert.equal(storyTime(attack.clock), "Day 1 · 11:55:06 AM");
+  assert.equal(
+    applyTurn(
+      attack,
+      { ...turn, rolls: [{ reason: "Initiative" }] },
+      { entries: [], seconds: 0, moves: [] },
+    ).clock,
+    attack.clock,
+  );
+});
+
+test("split a combat round across turns, count a new round once and track ammunition quantities", () => {
+  const attack = {
+    ...turn,
+    position: 4,
+    content: "The raider hits. You carry 20 arrows.",
+    rolls: [{ reason: "Raider attack" }],
+  };
+  const a = applyTurn(start(), attack, {
+    combatRound: 1,
+    seconds: 6,
+    entries: [
+      {
+        kind: "item",
+        id: "arrows",
+        name: "Arrows",
+        evidence: "20 arrows",
+        carriedBy: "hero",
+        carriedQuantity: 20,
+      },
+    ],
+    moves: [],
+  });
+  const continued = applyTurn(
+    a,
+    { ...attack, position: 5 },
+    { combatRound: 1, seconds: 6, entries: [], moves: [] },
+  );
+  assert.equal(continued.clock, a.clock);
+  assert.deepEqual(a.entries.find((e) => e.id === "arrows")?.holdings, { hero: 20 });
+  const next = applyTurn(
+    continued,
+    { ...attack, position: 6 },
+    { combatRound: 2, seconds: 0, entries: [], moves: [] },
+  );
+  assert.equal(next.clock, a.clock + 6);
+  assert.equal(next.combatRound, 2);
+  const quiet = applyTurn(
+    next,
+    { ...turn, position: 7 },
+    { combatRound: 2, combatEnded: true, seconds: 0, entries: [], moves: [] },
+  );
+  assert.equal(quiet.clock, next.clock);
+  assert.equal(quiet.combatRound, 0);
+});
+
+test("Open d20 counts three rounds once each and respects an explicit house duration", () => {
+  const base = start();
+  const played = { combatRound: 3, seconds: 1, entries: [], moves: [] };
+  assert.equal(applyTurn(base, turn, played).clock, base.clock + 18);
+  assert.equal(
+    applyTurn(
+      base,
+      { ...turn, active_rules: "Each round lasts 10 seconds." },
+      { ...played, seconds: 30 },
+    ).clock,
+    base.clock + 30,
+  );
+  const between = applyTurn(base, { ...turn, ruleset: "story" }, played);
+  assert.equal(between.clock, base.clock + 1);
 });

@@ -221,14 +221,19 @@ export function CampaignJournal({
                 {preview ? "Review past turns" : "Campaign journal"}
               </Dialog.Title>
               {world && (
-                <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Clock3 size={13} />
-                  {storyTime(world.clock)}
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5 whitespace-nowrap">
+                    <Clock3 size={13} />
+                    {storyTime(world.clock)}
+                  </span>
+                  {!!world.combatRound && (
+                    <span className="whitespace-nowrap">Round {world.combatRound}</span>
+                  )}
                   {location && (
-                    <>
-                      <MapPin size={13} className="ml-1" />
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <MapPin size={13} className="shrink-0" />
                       <span className="truncate">{location.name}</span>
-                    </>
+                    </span>
                   )}
                 </div>
               )}

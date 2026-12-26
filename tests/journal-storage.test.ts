@@ -110,6 +110,7 @@ select mistlock_begin('${game}','${turn}','Search','${randomUUID()}',null,0,null
       revision: job.revision,
       world: {
         clock: 10,
+        combatRound: 2,
         entries,
         visits: [{ source: turn, arrival: 10, place: "room", observation: "Desk" }],
       },
@@ -145,6 +146,7 @@ select mistlock_begin('${game}','${turn}','Search','${randomUUID()}',null,0,null
     );
     assert.equal((await call("read")).revision, book.revision);
     assert.equal(book.world.clock, 10);
+    assert.equal(book.world.combatRound, 2);
     await call("edit", {
       revision: book.revision,
       latest: book.latest,

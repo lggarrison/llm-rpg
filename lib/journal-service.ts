@@ -88,6 +88,7 @@ export class JournalService {
       .slice(0, 36);
     const context = {
       clockSeconds: world.clock,
+      combatRound: reply.ruleset === "d20" ? world.combatRound : undefined,
       scene: world.scene,
       visits: world.visits.slice(-5),
       records,
@@ -137,11 +138,10 @@ export class JournalService {
       );
       // Only the first established design defines a template. Local damage or a
       // change of owner on a later turn must never publish a new revision.
-      const templates = changes.entries.flatMap((f) => {
-        const e = world.entries.find((x) => x.id === f.id);
-        if (e?.template) return [];
-        const t = e && templateFor(e, f.design ?? null, group);
-        if (t && e) {
+      const templates = world.entries.flatMap((e) => {
+        if (e.source !== job.reply.turn_id || e.template || !e.design) return [];
+        const t = templateFor(e, e.design, group);
+        if (t) {
           e.template = t.key;
           e.designFamily = group;
         }

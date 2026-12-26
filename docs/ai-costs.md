@@ -23,6 +23,8 @@ Multiply the average DM cost per priced turn by the measured pace. Until there a
 
 Expand **Cost log** for the five latest requests or choose **Download full CSV** for the campaign’s complete spending log. The export contains usage counts, IDs and estimates without the story text. Neither action calls OpenAI. Group the CSV by `turn_id` to see how many requests an action took. Filter `task` by `dm`, `title`, `journal` or `reconstruction`. Each completed exchange triggers a separate GPT-6 Luna journal check during play. Retries and reconstruction can add paid calls. Generating reusable designs is part of that check. A rule lookup can cause another DM round.
 
+The [cost calculation and CSV export](../lib/costs.ts) accept decimal prices returned as numbers or strings. [Regression tests](../tests/journal-rules.test.ts) cover multiple charges for one turn and the running CSV total.
+
 The server [reserves an entry](../lib/usage-log.ts) before each model call. If it cannot reserve one, it skips the call. Missing usage or a failed update leaves a blank price. A later successful retry does not erase that gap. The [campaign total](../supabase/migrations/20261225202045_campaign_cost.sql) and CSV running total include known costs only. Earlier turns with no usage records cannot be reconstructed.
 
 ## Measure cache reuse

@@ -806,3 +806,57 @@ test("recovery accepts only legacy player evidence, appends once and respects th
   assert.ok(!validRules("x".repeat(4001)));
   assert.throws(() => editRule({ ...rules, text: "x".repeat(4000) }, messages, request));
 });
+
+test("a fresh attack recovers from a false dice outage without publishing the stall or repeating old dice", async () => {
+  const output: string[] = [];
+  const old = {
+    ...action,
+    role: "assistant" as const,
+    content: "The keeper distracts the raider.",
+    ruleset: "d20" as const,
+    rolls: [{ reason: "Raider attack", sides: 20, count: 1, values: [7] }],
+  };
+  const requests: Payload[] = [];
+  const result = await narrate(
+    {
+      ...options,
+      messages: [old, { ...action, content: "Attack the wounded raider.", ruleset: "d20" }],
+      memory: { data: "{}", lookup: async () => assert.fail() },
+      emit: (e) => {
+        if (e.type === "text") output.push(e.text);
+      },
+      draw: () => 12,
+    },
+    inspecting(
+      (p) => requests.push(p),
+      [
+        { ...text, delta: "The dice roller is still unavailable. Your attack is queued." },
+        complete([]),
+      ],
+      [complete([call])],
+      [{ ...text, delta: "Your attack lands." }, complete([])],
+    ),
+  );
+  assert.equal(result, "Your attack lands.");
+  assert.deepEqual(output, [result]);
+  assert.match(JSON.stringify(requests[0].input), /Raider attack/);
+  assert.deepEqual(
+    requests[1].tools.map((t) => t.name),
+    ["roll_dice"],
+  );
+  assert.equal(requests[1].tool_choice, "required");
+  assert.equal(requests[2].input.filter((v) => v.output).length, 1);
+});
+
+test("a missing attack modifier is a genuine question and must not force a roll", async () => {
+  const question = "I can't roll until I know your attack modifier. What is it?";
+  const got = await narrate(
+    {
+      ...options,
+      messages: [{ ...action, content: "I attack the archer." }],
+      saveRolls: async () => assert.fail(),
+    },
+    dm([{ ...text, delta: question }, complete([])]),
+  );
+  assert.equal(got, question);
+});

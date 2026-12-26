@@ -88,7 +88,7 @@ export function estimatePlay(
   if (!priced.size) return null;
   const journal = requests
     .filter((r) => r.task === "journal" && priced.has(r.turn_id))
-    .reduce((sum, r) => sum + (r.estimated_usd ?? 0), 0);
+    .reduce((sum, r) => sum + Number(r.estimated_usd ?? 0), 0);
   const perTurn = turnRates(dm, priced.size);
   if (journal)
     for (const model of Object.keys(models) as Model[]) perTurn[model] += journal / priced.size;
@@ -132,7 +132,7 @@ export function costCSV(entries: CostEntry[]) {
         row.cached_tokens,
         row.cache_write_tokens,
         row.output_tokens,
-        row.estimated_usd?.toFixed(9),
+        row.estimated_usd == null ? "" : Number(row.estimated_usd).toFixed(9),
         (total / 1e9).toFixed(9),
       ].join(","),
     );

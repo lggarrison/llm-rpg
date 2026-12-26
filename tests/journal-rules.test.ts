@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lookupSRD, matchSource } from "../lib/srd";
 import { family, terms, templateFor } from "../lib/world";
-import { estimatePlay } from "../lib/costs";
+import { costCSV, estimatePlay } from "../lib/costs";
 import { measure } from "../lib/usage";
 
 test("recheck against the pinned source, keeping the previous reference during an outage", async () => {
@@ -92,4 +92,26 @@ test("journal calls add their actual cost to each model estimate", () => {
   ])!;
   assert.equal(after.perTurn["gpt-6.2-sol"], before.perTurn["gpt-6.2-sol"] + 0.001);
   assert.equal(after.perTurn["gpt-6-luna"], before.perTurn["gpt-6-luna"] + 0.001);
+});
+
+test("database decimal strings add numerically across checks and export as prices", () => {
+  const row = {
+    ...measure("dm", "gpt-6.2-sol"),
+    turn_id: "a",
+    id: 1,
+    created_at: "2026-01-01",
+    input_tokens: 100,
+    output_tokens: 1,
+    cached_tokens: 0,
+    cache_write_tokens: 0,
+    estimated_usd: "0.003" as unknown as number,
+  };
+  const action = { role: "user", turn_id: "a", status: "complete", started_at: "2026-01-01" };
+  const extra = { ...row, task: "journal" as const };
+  const before = estimatePlay([action], [row])!;
+  assert.equal(
+    estimatePlay([action], [row, extra, extra])!.perTurn["gpt-6.2-sol"],
+    before.perTurn["gpt-6.2-sol"] + 0.006,
+  );
+  assert.match(costCSV([row, extra]), /0\.003000000,0\.006000000\r\n$/);
 });
