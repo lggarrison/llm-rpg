@@ -225,6 +225,9 @@ try {
   const radio = (name) => page.getByRole("radio", { name, exact: true });
   await page.goto(base);
   await page.getByLabel("Email address").fill(email);
+  const tagline = "Does every door have a key?";
+  assert.ok(await page.getByText(tagline, { exact: true }).isVisible());
+  assert.equal(await page.locator('meta[name="description"]').getAttribute("content"), tagline);
   await button("Send sign-in code").click();
   assert.equal(await page.getByLabel("Email address").isEditable(), false);
   loginReady.resolve();

@@ -4,6 +4,8 @@
 
 Mistlock runs as one Next.js application. The browser handles the conversation. Next.js routes use the player's Supabase session to read and write the campaign. Only the server calls OpenAI.
 
+The sign-in page and [page description](../app/layout.tsx) share a [tagline](../app/tagline.ts) so neither the public page nor its link previews describe the game. The [browser test](../tests/browser.mjs) checks both.
+
 ## From sign-in to a saved turn
 
 1. **Sign in.** The [sign-in page](../app/page.tsx) requests an email code through the [session route](../app/api/session/route.ts). The route disables account creation for this request. Invite-only access also depends on the [Supabase setup](../README.md#local-setup). The [server client](../lib/server.ts) keeps the session in HTTP-only cookies and checks for a confirmed, non-anonymous user.

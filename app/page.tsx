@@ -7,6 +7,7 @@ import { Crest, Die } from "@/components/mark";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, explain } from "@/lib/client";
+import { tagline } from "./tagline";
 
 const Game = dynamic(() => import("@/components/game"), { loading: () => <Loading /> });
 
@@ -69,9 +70,7 @@ export default function Home() {
       <section className="login">
         <Crest />
         <h1>Mistlock</h1>
-        <p className="tagline">
-          {sent ? "Check your inbox" : "A solo D&D adventure with an AI Dungeon Master."}
-        </p>
+        <p className="tagline">{sent ? "Check your inbox" : tagline}</p>
         {sent && (
           <p className="destination">
             If invited, you’ll receive a sign-in code at <strong>{email}</strong>.
