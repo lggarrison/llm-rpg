@@ -10,10 +10,10 @@
       "sourceType": "github"
     },
     "github": {
-      "commit": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
-      "computedHash": "219756a03cfdd6d8ae93cce7751049ffa5103c37ed04110bf2fbf0d2f2f0e8b6",
+      "commit": "628c4c3ed2deed79bc3bf35b5ac4d7766aeb402d",
+      "computedHash": "2bd256aa89a95942a3370a8a66501ac0cebcaf1be35d885466e8202d9b76aa4c",
       "installMode": "copy",
-      "ref": "6cc22f2a0f3991174f759fda0bb1bfd798f4da76",
+      "ref": "628c4c3ed2deed79bc3bf35b5ac4d7766aeb402d",
       "skillPath": "skills/github/SKILL.md",
       "source": "lggarrison/agent-skills",
       "sourceType": "github"

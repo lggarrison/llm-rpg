@@ -1,6 +1,6 @@
 ---
 name: github
-description: "GitHub pull request workflow. Use when opening a PR from a branch (then request a Copilot review and ask the user whether to watch the PR), updating a PR's title or body, or working through a PR review: read the PR and every comment, decide which comments are actionable, fix them, commit, push, update the PR body, reply to every comment, and request a new Copilot review, up to three Copilot rounds unless the user asks for more. Also use when asked to watch, monitor, or babysit a PR for new comments and CI failures until it's mergeable."
+description: "GitHub pull request workflow. Use when opening a PR from a branch (then request a Copilot review and ask the user whether to watch the PR), pushing changes to an existing PR, editing its title or body, or addressing review feedback. Refresh the PR description on every push so Copilot has current context before each review. Fix actionable comments, reply to every comment, and request up to three Copilot reviews unless the user asks for more. Also use when asked to watch, monitor, or babysit a PR for new comments and CI failures until it's mergeable."
 ---
 
 # GitHub pull requests
@@ -108,9 +108,10 @@ gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "PRRT_
    Keep each commit to one logical change.
 4. **Run the repo's checks before pushing:** the lint, format, typecheck, test, and build
    commands a contributor runs locally. Fix failures first. Don't push red.
-5. **Push with upstream tracking:** `git push -u origin <branch>`.
-6. **Look for duplicates.** Check for an open PR from this branch first
-   (`gh pr list --head <branch>`). If one exists, update it instead of opening another.
+5. **Look for an existing PR** from this branch (`gh pr list --head <branch>`). If one
+   exists, [refresh its description](#when-to-update-the-title-or-body) as part of the
+   push and skip creating a duplicate.
+6. **Push with upstream tracking:** `git push -u origin <branch>`.
 7. **Open the PR** against the chosen base. Write the title and body as described in the
    next section. Open it as a draft when the work is unfinished or the user asks.
 
@@ -181,16 +182,23 @@ gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "PRRT_
 
 ### When to update the title or body
 
-Update them whenever a push changes what the PR does: scope added or removed, approach
-changed, a public API renamed, verification steps changed, an issue newly closed. Edit
-both in a single call:
+**Refresh the description (PR body) on every push to an open PR**, even for a nit, a CI
+fix, or a conflict resolution. Do this even when no further review will be requested.
 
-```bash
-gh pr edit <n> --title "<new title>" --body-file <body.md>
-```
+- Re-read the live body (`gh pr view <n> --json body -q .body`) before editing. Preserve
+  the template and human additions such as screenshots, notes, and issue links.
+- Keep the summary and verification steps accurate for the full diff against the base.
+  Use the local head when preparing the description before a push.
+- Before the first review, summarize the whole PR. On the first follow-up, add a short
+  paragraph at the end of `Changes` or, if there's no such section, at the end of the
+  opening summary. Describe what changed since Copilot's last review, which findings
+  you addressed, and what checks you ran. Replace that paragraph on later pushes.
+- Save the body immediately after a successful push. If Copilot automatically reviews
+  new pushes, save it just **before** pushing so the review starts with current context.
+  If that push fails, restore the title and body to match the remote head.
 
-Before editing, re-read the current body (`gh pr view <n> --json body -q .body`) and keep
-anything a human added, such as screenshots, notes, or linked issues.
+Use `gh pr edit <n> --body-file <body.md>`. Change the title only when it no longer
+describes the PR, adding `--title "<new title>"` to the same call.
 
 ## PR review process
 
@@ -275,6 +283,9 @@ If anything is in **Needs the user**, ask the user now, then carry on with the r
 
 ### 6. Push
 
+If Copilot reviews new pushes automatically,
+[refresh the PR body](#when-to-update-the-title-or-body) before each push.
+
 Push to the PR's head repository, which isn't `origin` when the PR comes from a fork.
 After `gh pr checkout <n>`, the branch already tracks the right remote, so a bare
 `git push` is correct. Otherwise find the head with
@@ -288,12 +299,10 @@ git push <head-remote> HEAD:<head-branch>
 If the push is rejected because the remote moved, run
 `git pull --no-rebase <head-remote> <head-branch>`, re-run the checks, and push again. Note the new commit SHA for the replies.
 
-### 7. Update the PR body if needed
+### 7. Update the PR body
 
-If the fixes changed the scope, the approach, the public surface, or the verification steps,
-update the title and body as described in
-[When to update the title or body](#when-to-update-the-title-or-body). If nothing like that
-changed, leave them alone.
+After every push, [refresh the description](#when-to-update-the-title-or-body) or verify
+that the pre-push edit matches the new head. Skip this step if you didn't push.
 
 ### 8. Reply to all the comments
 
@@ -327,9 +336,9 @@ reached and what's still open, and ask whether they want more rounds. If they do
 going up to the number they give. The limit stops Copilot from keeping the loop going
 with smaller and smaller issues.
 
-After the push and replies, ask Copilot to review the new head as described in
-[Requesting a Copilot review](#requesting-a-copilot-review). Also re-request review from
-human reviewers whose "Request changes" you just addressed
+After updating the description and replying, ask Copilot to review the new head as
+described in [Requesting a Copilot review](#requesting-a-copilot-review). Also re-request
+review from human reviewers whose "Request changes" you just addressed
 (`gh pr edit <n> --add-reviewer <login>`).
 
 ### 10. Report
@@ -347,6 +356,10 @@ to act on, stop there. If the user asked you to watch the PR, keep going as desc
 [Watching a PR](#watching-a-pr).
 
 ## Requesting a Copilot review
+
+Before each request, confirm the saved description matches the current head. If it's
+stale, [refresh it](#when-to-update-the-title-or-body) first. If you can't save the
+update, tell the user and hold the review request.
 
 Copilot code review runs at an effort level. **Lite** is a quick pass for straightforward
 changes. **Balanced** uses a stronger model and costs more. Ask for Lite unless the user
@@ -403,7 +416,8 @@ Look at the whole PR on its current head, not only the thing that changed.
 
 Before changing anything, check out the PR's head branch and bring it up to date
 (`gh pr checkout <n>`, then `git pull`). Otherwise a conflict or CI fix can land on
-whichever branch happened to be checked out.
+whichever branch happened to be checked out. For every push while watching, including
+conflict and CI fixes, [refresh the PR description](#when-to-update-the-title-or-body).
 
 1. **Is it still open?** If it's merged or closed, stop watching (see below).
 2. **Merge conflict?** Merge the base into the head branch with `git fetch origin <base>`
