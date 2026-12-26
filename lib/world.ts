@@ -227,30 +227,30 @@ export function applyTurn(
   const changed = new Set<string>();
   for (const f of r.entries) {
     evidence(f.evidence);
+    let e = find(f.id);
+    // The checker uses an empty string for unchanged fields on a known record.
+    const name = f.name === "" && e ? e.name : f.name;
     check(
       safeId(f.id) &&
         Object.hasOwn(sections, f.kind) &&
-        validText(f.name, 100) &&
-        f.name.trim() &&
+        validText(name, 100) &&
+        name.trim() &&
         !changed.has(f.id),
     );
     changed.add(f.id);
-    let e = find(f.id);
     if (!e) {
       check(f.kind !== "hero" || !w.entries.some((x) => x.kind === "hero"));
       if (f.kind === "item")
         check(
           !w.entries.some(
             (x) =>
-              x.kind === "item" &&
-              (x.unique || f.unique) &&
-              normalize(x.name) === normalize(f.name),
+              x.kind === "item" && (x.unique || f.unique) && normalize(x.name) === normalize(name),
           ),
         );
       e = {
         id: f.id,
         kind: f.kind as Kind,
-        name: f.name,
+        name,
         detail: "",
         stats: "",
         source: turn.turn_id,
@@ -258,7 +258,7 @@ export function applyTurn(
       w.entries.push(e);
     }
     check(e.kind === f.kind);
-    e.name = f.name;
+    e.name = name;
     for (const key of ["detail", "stats", "secret"] as const)
       if (f[key] && (key !== "stats" || turn.ruleset !== "story")) {
         check(validText(f[key]));
@@ -269,7 +269,7 @@ export function applyTurn(
       e.holdings ??= {};
     }
     if (f.kind === "rule") {
-      const ref = sources.find((s) => normalize(s.topic) === normalize(f.name) && s.page);
+      const ref = sources.find((s) => normalize(s.topic) === normalize(name) && s.page);
       if (ref) {
         e.reference =
           "https://media.dndbeyond.com/compendium-images/srd/5.2/SRD_CC_v5.2.1.pdf#page=" +
@@ -362,7 +362,8 @@ export function mergeDraft(draft: World, current: World): World {
   for (const e of old.entries) {
     e.id = ids.get(e.id)!;
     if (w.entries.some((n) => n.id === e.id)) continue;
-    if (e.depleted) e.depleted = e.depleted.map((id) => ids.get(id) ?? id);
+    // A discarded draft holder may share an ID with an unrelated live character.
+    if (e.depleted) e.depleted = e.depleted.flatMap((id) => ids.get(id) ?? []);
     if (e.place) e.place = ids.get(e.place);
     if (e.holdings)
       e.holdings = Object.fromEntries(

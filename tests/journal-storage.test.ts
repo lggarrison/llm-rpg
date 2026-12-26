@@ -127,7 +127,11 @@ select mistlock_begin('${game}','${turn}','Search','${randomUUID()}',null,0,null
       hero: 1,
     });
     assert.equal(book.world.visits[0].source, turn);
-    assert.deepEqual(await call("templates", { family: "d20", terms: ["zombie"] }), templates);
+    const search = { family: "d20", terms: ["zombie"] };
+    assert.deepEqual(await call("templates", search), templates);
+    assert.deepEqual(await previous(legacy, "templates", search), templates);
+    assert.deepEqual(await previous(legacy, "templates", { ...search, family: "story" }), []);
+    assert.deepEqual((await previous(legacy, "read")).world.entries, []);
     await assert.rejects(
       call("edit", {
         revision: book.revision,
@@ -171,6 +175,9 @@ select mistlock_begin('${game}','${turn}','Search','${randomUUID()}',null,0,null
     assert.deepEqual(beforeEdit.unchecked, [pending.reply.position]);
     await db.exec(`set app.uid='${stranger}'`);
     await assert.rejects(call("read"), /unavailable/);
+    const other = randomUUID();
+    await db.query("insert into campaigns(id,title) values ($1,'Haven')", [other]);
+    assert.deepEqual(await previous(other, "templates", search), []);
     await db.exec(`set app.uid='${owner}'`);
     await assert.rejects(call("edit", { revision: 0, world: payload.world }), /changed/);
     await db.exec("delete from campaigns; reset role");

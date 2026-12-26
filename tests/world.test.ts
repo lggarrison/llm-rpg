@@ -42,6 +42,31 @@ test("the hero discovers the keeper without the hidden latch and hands over one 
   assert.equal(result.visits.length, 1);
   assert.equal(storyTime(first.clock), "Day 1 · 11:55 AM");
 });
+test("a later discovery can add a detail without repeating the established name", () => {
+  const hidden = start();
+  assert.doesNotMatch(JSON.stringify(view(hidden)), /hidden latch/);
+  const reveal = { ...handoff, content: "Mara shows you a hidden latch." };
+  const report = {
+    entries: [
+      {
+        id: "mara",
+        kind: "person",
+        name: "",
+        detail: "Keeper who showed you a hidden latch",
+        evidence: "a hidden latch",
+      },
+    ],
+    moves: [],
+    seconds: 5,
+  };
+  assert.throws(() => applyTurn(emptyWorld(), reveal, report));
+  const shown = view(applyTurn(hidden, reveal, report));
+  const keeper = shown.entries.find((e) => e.id === "mara");
+  assert.equal(keeper?.name, "Mara");
+  assert.match(keeper!.detail, /hidden latch/);
+  assert.equal(keeper?.source, "t2");
+  assert.equal(Object.hasOwn(keeper!, "secret"), false);
+});
 test("reject an impossible transfer or unsupported evidence without changing inventory", () => {
   const w = start();
   assert.throws(() =>
@@ -69,6 +94,64 @@ test("an edit after a delayed handoff overrides the hero count and preserves Mar
     hero: 3,
     mara: 1,
   });
+});
+test("a delayed handoff, correction and drink leave one potion each", () => {
+  const afterEdit = correct(start(), "potion", { holdings: { hero: 2 } }, 2, 1);
+  const caughtUp = applyTurn(afterEdit, handoff, transfer);
+  const afterDrink = applyTurn(
+    caughtUp,
+    { ...turn, position: 3, turn_id: "t3", content: "You drink one potion." },
+    {
+      entries: [],
+      seconds: 6,
+      moves: [{ item: "potion", from: "hero", quantity: 1, evidence: "drink one potion" }],
+    },
+  );
+  assert.deepEqual(afterDrink.entries.find((e) => e.id === "potion")?.holdings, {
+    hero: 1,
+    mara: 1,
+  });
+  assert.equal(afterDrink.clock, 43506);
+});
+test("a unique sword can be left in a room and reclaimed but never duplicated", () => {
+  const w = applyTurn(
+    start(),
+    { ...handoff, content: "Finn finds the Dawnblade." },
+    {
+      entries: [
+        { kind: "item", id: "blade", name: "Dawnblade", unique: true, evidence: "the Dawnblade" },
+      ],
+      moves: [{ item: "blade", to: "hero", quantity: 1, evidence: "finds the Dawnblade" }],
+      seconds: 0,
+    },
+  );
+  const dropped = applyTurn(
+    w,
+    { ...turn, position: 3, turn_id: "t3", content: "Finn leaves it inside the vault." },
+    {
+      entries: [],
+      seconds: 5,
+      moves: [
+        { item: "blade", from: "hero", to: "vault", quantity: 1, evidence: "leaves it inside" },
+      ],
+    },
+  );
+  const take = { ...turn, position: 4, turn_id: "t4", content: "Finn takes the Dawnblade." };
+  const move = { item: "blade", to: "hero", quantity: 1, evidence: "takes the Dawnblade" };
+  assert.throws(() => applyTurn(dropped, take, { seconds: 0, entries: [], moves: [move] }));
+  assert.throws(() =>
+    applyTurn(dropped, take, {
+      seconds: 0,
+      entries: [{ kind: "item", id: "second", name: "Dawnblade", evidence: "the Dawnblade" }],
+      moves: [],
+    }),
+  );
+  const taken = applyTurn(dropped, take, {
+    seconds: 5,
+    entries: [],
+    moves: [{ ...move, from: "vault" }],
+  });
+  assert.deepEqual(taken.entries.find((e) => e.id === "blade")?.holdings, { hero: 1 });
 });
 test("a newly met trader can hand over a potion of an already known type", () => {
   const next = applyTurn(
@@ -104,6 +187,40 @@ test("reconstruction remaps an old room when a new person uses the same ID", () 
   assert.equal(merged.visits[0].place, room?.id);
   assert.equal(merged.scene, room?.id);
   assert.equal(merged.entries.find((e) => e.id === "vault")?.lastSeen, 42960);
+});
+test("discarding a draft trader also discards their empty stack before a new trader reuses the ID", () => {
+  const draft = applyTurn(start(), handoff, transfer);
+  const returned = applyTurn(
+    draft,
+    { ...turn, turn_id: "t3", position: 3, content: "Mara returns the potion." },
+    {
+      entries: [],
+      seconds: 0,
+      moves: [{ item: "potion", from: "mara", to: "hero", quantity: 1, evidence: "Mara returns" }],
+    },
+  );
+  assert.deepEqual(returned.entries.find((e) => e.id === "potion")?.depleted, ["mara"]);
+  returned.entries = returned.entries.filter((e) => e.id !== "mara");
+  const later = applyTurn(
+    emptyWorld(),
+    { ...turn, turn_id: "t4", position: 4, content: "A trader named Maran." },
+    {
+      entries: [{ id: "mara", kind: "person", name: "Maran", evidence: "named Maran" }],
+      seconds: 0,
+      moves: [],
+    },
+  );
+  const merged = mergeDraft(returned, later);
+  const gift = applyTurn(
+    merged,
+    { ...turn, position: 5, turn_id: "t5", content: "Maran gives you a potion." },
+    {
+      entries: [],
+      seconds: 0,
+      moves: [{ item: "potion", from: "mara", to: "hero", quantity: 1, evidence: "Maran gives" }],
+    },
+  );
+  assert.equal(gift.entries.find((e) => e.id === "potion")?.holdings?.hero, 3);
 });
 test("a spent stack cannot fund a later transfer", () => {
   const empty = applyTurn(start(), handoff, {
