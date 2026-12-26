@@ -25,6 +25,8 @@ import { Sidebar } from "./sidebar";
 import { StoryMessage } from "./story";
 import { Crest } from "./mark";
 
+const replyReady = "A new reply from the Dungeon Master is ready.";
+
 const starts = [
   {
     title: "Coastal mystery",
@@ -69,6 +71,9 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const scroll = useRef<HTMLDivElement>(null);
   const end = log.at(-1);
   const pending = end?.status === "pending";
+  // Failed streams can leave unsaved text on screen. Only offer to continue
+  // once a pending reply with content has been read back from the server.
+  const paused = pending && !!end.content.trim();
   const opening = !log.length && !loadFailed && !busy;
   const draftKey = active || "new";
   const campaign = library.find((c) => c.id === active);
@@ -221,7 +226,8 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     load();
   }, []);
 
-  async function send(decision?: Decision) {
+  async function send(intent?: Decision | "shorter") {
+    const decision = intent === "shorter" ? undefined : intent;
     if (
       busy ||
       saving ||
@@ -242,7 +248,6 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
     const previous = pending ? (log.at(-3)?.turn_id ?? null) : (end?.turn_id ?? null);
     let game = active;
     let revision = rules.settings.rules_revision;
-    let accepted = false;
     setAnnouncement("");
     setProblem("");
     setSettingsError("");
@@ -321,8 +326,9 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         action,
         rules_revision: revision,
         decision,
+        ...(pending && intent === "shorter" && { shorter: true }),
+        ...(paused && { continueFrom: end.content.length }),
       });
-      accepted = true;
       if (drafts.current.get(campaignId)?.turn === turn) drafts.current.delete(campaignId);
       const result = await readTurn(
         res,
@@ -364,19 +370,26 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         reply = { ...reply, status: "complete" };
         display();
       }
-      if (reply.status === "complete")
-        setAnnouncement("A new reply from the Dungeon Master is ready.");
+      if (reply.status === "complete") setAnnouncement(replyReady);
     } catch (e) {
       handleError(e);
-      if (game && !accepted && !pending) {
-        setLog(log);
-        restoreDraft(game, log);
-      }
-      if (game && e instanceof RequestError && e.status === 409) {
+      if (game && !(e instanceof RequestError && e.status === 401)) {
+        // A lost response can hide a successful save. Conversely the stream
+        // may include words that never made it to storage. Trust only a readback.
         try {
-          await refresh(game);
-        } catch {
-          /* Keep the current draft or pending turn for another retry. */
+          const saved = await refresh(game);
+          if (
+            saved.some(
+              (m) => m.turn_id === turn && m.role === "assistant" && m.status === "complete",
+            )
+          ) {
+            setProblem("");
+            setAnnouncement(replyReady);
+          }
+        } catch (refreshError) {
+          setLog(log);
+          setLoadFailed(true);
+          handleError(refreshError);
         }
       }
     } finally {
@@ -460,11 +473,24 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         </Button>
       ) : pending && !busy ? (
         <div className="retry">
-          {!problem && <p>This turn didn’t finish.</p>}
-          <Button variant="outline" onClick={() => void send()} disabled={saving}>
-            <RotateCcw size={16} />
-            Retry turn
-          </Button>
+          {!problem && (
+            <p>
+              {paused
+                ? "The reply reached its length limit. Your progress is saved."
+                : "This reply didn’t finish."}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" onClick={() => void send()} disabled={saving}>
+              <RotateCcw size={16} />
+              {paused ? "Continue reply" : "Retry turn"}
+            </Button>
+            {!paused && (
+              <Button variant="outline" onClick={() => void send("shorter")} disabled={saving}>
+                Retry with a shorter reply
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
         <form

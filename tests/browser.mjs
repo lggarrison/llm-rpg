@@ -36,6 +36,12 @@ try {
   let stoppedTurn;
   let conflict;
   let unconfirmed;
+  let historyGate;
+  const manual = "Teach me the lighthouse signals.";
+  const firstPart = "Two flashes mean";
+  const nextPart = " a ship";
+  const lastPart = " is approaching.";
+  let continuationAttempts = 0;
   await page.route("**/api/**", async (route) => {
     const req = route.request(),
       data = req.postDataJSON();
@@ -163,7 +169,12 @@ try {
       return route.fulfill({ json: { dm_model: campaign.dm_model } });
     }
     const history = logs.get(game);
-    if (!data) return route.fulfill({ json: history });
+    if (!data) {
+      await historyGate?.promise;
+      return route.fulfill({ json: history });
+    }
+    if (data.turn === stoppedTurn && stoppedTurn) assert.equal(data.shorter, true);
+    else assert.equal(data.shorter, undefined);
     assert.equal(data.rules_revision, campaign.rules_revision);
     if (data.action === "I check the door.") {
       if (!unconfirmed) {
@@ -219,6 +230,28 @@ try {
         },
         { type: "done" },
       ]);
+    }
+    if (data.action === manual) {
+      const pending = history.at(-1);
+      if (pending.status !== "pending") {
+        assert.equal(data.continueFrom, undefined);
+        history.push(player, { ...reply, rolls: [], content: firstPart, status: "pending" });
+        return send([{ type: "text", text: firstPart }, { type: "paused" }]);
+      }
+      assert.equal(data.turn, pending.turn_id);
+      assert.equal(data.continueFrom, pending.content.length);
+      if (++continuationAttempts === 1) {
+        // The browser saw more words, but the server still has only the first part.
+        return send([{ type: "text", text: firstPart + " an unsaved ending." }]);
+      }
+      if (continuationAttempts === 2) {
+        // Another tab already continued to a second pause before this click arrived.
+        pending.content += nextPart;
+        return send([{ type: "error", message: "The saved reply changed." }]);
+      }
+      Object.assign(pending, { content: pending.content + lastPart, status: "complete" });
+      // The final save succeeds, but the stream breaks before the done event.
+      return send([{ type: "text", text: pending.content }]);
     }
     if (data.action === "I dodge.") {
       if (history.at(-1)?.turn_id !== data.turn) {
@@ -296,6 +329,10 @@ try {
   await page.getByLabel("Sign-in code", { exact: true }).fill("12345678");
   await button("Sign in").click();
   const editor = page.getByRole("textbox", { name: "Message the Dungeon Master" });
+  const readyEditor = page.getByRole("textbox", {
+    name: "Message the Dungeon Master",
+    disabled: false,
+  });
   await editor.waitFor();
   await snap("welcome");
   await button("Coastal mystery").click();
@@ -346,7 +383,7 @@ try {
   assert.equal(await page.getByText(/per 1M tokens/).count(), 0);
   assert.equal(costReads, 0);
   assert.equal(await page.getByRole("radio").count(), 5);
-  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  assert.ok(await radio("GPT-6.2 Sol").isChecked());
   await radio("GPT-6.1 Terra").check();
   await page.keyboard.press("Escape");
   assert.match(await editor.inputValue(), /sea wall/);
@@ -436,6 +473,10 @@ try {
   assert.equal(games[0].title, "The Last Watch");
   await button("Send message").click();
   await button("Retry turn").waitFor();
+  const shorter = button("Retry with a shorter reply");
+  await shorter.waitFor();
+  assert.equal(await button("Continue reply").count(), 0);
+  assert.equal(await page.getByText("You pull", { exact: true }).count(), 0);
   assert.equal(await announcement.count(), 0);
   await settings.click();
   await page.getByText(/Partial total/).waitFor();
@@ -448,10 +489,14 @@ try {
   await page.getByText(/Retries keep/).waitFor();
   await button("Close settings").click();
   await page.reload();
+  await page.getByText("This reply didn’t finish.", { exact: true }).waitFor();
+  await button("Retry turn").waitFor();
+  await shorter.waitFor();
+  assert.equal(calls, 2);
   await settings.click();
   assert.ok(await radio("GPT-6.3 Astra").isChecked());
   await page.keyboard.press("Escape");
-  await button("Retry turn").click();
+  await shorter.click();
   await page
     .getByText(/she mouths/)
     .nth(1)
@@ -463,7 +508,7 @@ try {
   await page.setViewportSize({ width: 375, height: 812 });
   await snap("welcome-mobile");
   await settings.click();
-  assert.ok(await radio("GPT-5.4 mini").isChecked());
+  assert.ok(await radio("GPT-6.2 Sol").isChecked());
   await radio("GPT-6 Luna").check();
   await snap("settings-mobile");
   await button("Close settings").click();
@@ -671,20 +716,55 @@ try {
   await button("Close sidebar").click();
   await page.getByRole("heading", { name: "The Singing Crow" }).waitFor();
   await editor.fill("I check the door.");
+  historyGate = Promise.withResolvers();
   await button("Send message").click();
   await page.getByText("Not connected.", { exact: true }).waitFor();
+  assert.ok(await editor.isDisabled());
+  historyGate.resolve();
+  await readyEditor.waitFor();
   assert.equal(await editor.inputValue(), "I check the door.");
   await button("Send message").click();
   await page.getByText("I look up.", { exact: true }).waitFor();
   await button("Retry turn").click();
-  await editor.waitFor();
+  await readyEditor.waitFor();
   assert.equal(await editor.inputValue(), "I check the door.");
   await editor.fill("I dodge.");
   await button("Send message").click();
   await page.getByText("Response lost.", { exact: true }).waitFor();
-  await button("Send message").click();
+  await shorter.waitFor();
+  await snap("retry-mobile");
+  await button("Retry turn").click();
   await page.getByText("You dodge.", { exact: true }).waitFor();
   await page.locator("details.rolls summary").getByText("1d20 · 19", { exact: true }).waitFor();
+
+  const beforeManual = calls;
+  await editor.fill(manual);
+  await button("Send message").click();
+  await button("Continue reply").waitFor();
+  assert.equal(await announcement.count(), 0);
+  assert.equal(await shorter.count(), 0);
+  await snap("continue-mobile");
+  await page.reload();
+  await page.getByText(firstPart, { exact: true }).waitFor();
+  assert.equal(calls, beforeManual + 1);
+  await button("Continue reply").click();
+  await page.getByText(/interrupted/).waitFor();
+  await page.getByText(firstPart, { exact: true }).waitFor();
+  assert.equal(await button("Retry turn").count(), 0);
+  await button("Continue reply").click();
+  await page.getByText(firstPart + nextPart, { exact: true }).waitFor();
+  assert.equal(await announcement.count(), 0);
+  historyGate = Promise.withResolvers();
+  await button("Continue reply").click();
+  await page.getByText(firstPart + nextPart + lastPart, { exact: true }).waitFor();
+  await page.getByText(/interrupted/).waitFor();
+  assert.ok(await editor.isDisabled());
+  historyGate.resolve();
+  await readyEditor.waitFor();
+  assert.equal(await page.getByText(/interrupted/).count(), 0);
+  assert.equal(await announcement.count(), 1);
+  assert.equal(await page.getByText(manual, { exact: true }).count(), 1);
+  assert.equal(calls, beforeManual + 4);
 
   // Reconnect refreshes the library and reveals a creation whose response was lost.
   await page.setViewportSize({ width: 1360, height: 820 });
@@ -708,6 +788,7 @@ try {
   await button("Send message").click();
   await page.getByText(/she mouths/).waitFor();
   assert.notEqual(games[0].id, bridge.id);
+  assert.equal(games[0].dm_model, "gpt-6.2-sol");
   assert.equal(games[0].ruleset, "d20");
   assert.equal(bridge.ruleset, "suggest");
   assert.equal(logs.get(bridge.id).length, 0);

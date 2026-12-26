@@ -54,6 +54,7 @@ export type StreamEvent =
   | { type: "text"; text: string }
   | { type: "roll"; roll: Roll }
   | { type: "rules"; mode: Mode; revision: number; proposal: Mode | null; text: string | null }
+  | { type: "paused" }
   | { type: "done" }
   | { type: "title"; title: string }
   | { type: "error"; message: string };

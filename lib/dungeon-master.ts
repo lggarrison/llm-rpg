@@ -32,12 +32,26 @@ natural dialogue, humor when it fits, and distinct voices. Give NPCs motives, li
 and lives that continue offstage. Reward curiosity. Let quiet moments breathe. Make challenges earned,
 vary the rhythm and allow setbacks. Don't rush a quest to a convenient ending.
 Play the world, never choose a player's words, emotions, or next action. Stop at a meaningful decision.
-Avoid habitual menus, generic endings and repetitive recaps. Aim for 70–180 words per scene, fewer
-when answering a quick question. Use restrained Markdown. No turn numbers or speaker prefix.`;
+Avoid habitual menus, generic endings and repetitive recaps.`;
+
+const formatting = "Use restrained Markdown. No turn numbers or speaker prefix.";
+
+const pacing = `Keep the whole visible reply easy to scan, counting text before and after tools together.
+Aim for 20–50 words for quick questions, 70–150 for normal play, 50–100 for combat or loot,
+and 150–250 when the player explicitly asks for detail. Adapt to the moment. Never pad a reply.
+Keep cause and effect clear. When an earlier choice, promise or relationship matters, weave in
+just enough to show why. A telling gesture or line of dialogue can carry the feeling of a scene.
+Let a discovery or reunion breathe. Go beyond the target when cutting a detail would make the
+scene confusing or rob it of its impact. Trim repetition and incidental description first.
+For a whole tutorial, book or long list, give a complete, playable summary in one reply.
+Use compact lists where helpful. Keep every reward, quantity, effect, clue and consequence the
+player learns. Let the player act or ask about a detail without prompting
+them to request the next installment.`;
 
 // An interrupted pre-upgrade reply finishes with its original prompt and tool schema.
 const legacyInstructions = `You are Mistlock, the Dungeon Master for one person playing Dungeons & Dragons.
-${narration}
+${narration} Aim for 70–180 words per scene, fewer
+when answering a quick question. ${formatting}
 
 Use familiar 5e conventions and the established house rules. Answer out-of-character questions
 directly without advancing time. If asked whether something is possible, clarify consequences
@@ -103,12 +117,47 @@ export function rollDice(args: string, draw = (sides: number) => randomInt(1, si
   };
 }
 
+// Only save a partial answer if the final event confirms the text we streamed.
+// A disconnect may hide a tool call or refusal, even after visible narration.
+function confirmedNarration(response: OpenAI.Responses.Response, streamed: string) {
+  if (!streamed.trim()) return false;
+  const output = response.output.filter((item) => item.type !== "reasoning");
+  const [answer] = output;
+  return (
+    output.length === 1 &&
+    answer.type === "message" &&
+    answer.phase !== "commentary" &&
+    answer.content.every((part) => part.type === "output_text") &&
+    answer.content
+      .map((part) => part.text)
+      .join("")
+      .trim() === streamed.trim()
+  );
+}
+
+export class ReplyLimit extends Error {
+  name = "ReplyLimit";
+  constructor(
+    readonly content: string | null = null,
+    readonly draft: string | null = null,
+  ) {
+    super("Reply length limit reached");
+  }
+}
+
+export class ReplyChanged extends Error {
+  name = "ReplyChanged";
+}
+
 type Turn = {
   model: Model;
   campaign: string;
   reserve: ReserveUsage;
   messages: Message[];
   saved: Roll[];
+  partial?: string;
+  continueFrom?: number;
+  shorter?: boolean;
   draw?: (sides: number) => number;
   rules?: TurnRules | null;
   saveRolls: (rolls: Roll[], draft: string | null) => Promise<void>;
@@ -124,6 +173,9 @@ export async function narrate(
     reserve,
     messages,
     saved,
+    partial = "",
+    continueFrom = 0,
+    shorter = false,
     draw,
     saveRolls,
     emit,
@@ -133,14 +185,14 @@ export async function narrate(
   }: Turn,
   client = new OpenAI({ maxRetries: 0 }),
 ) {
+  // Pending narration only grows. Check the claimed turn against the pause
+  // the player actually saw, before reserving a call or streaming any text.
+  if (partial.length !== continueFrom || (shorter && partial)) throw new ReplyChanged();
   const legacy = rules === null;
   const story = rules?.mode === "story";
   if (story && saved.length) throw new Error("Dice unavailable");
   const instructions = rules
-    ? "You are Mistlock, the Dungeon Master for one player.\n" +
-      narration +
-      "\n\n" +
-      playInstructions(rules)
+    ? `You are Mistlock, the Dungeon Master for one player.\n${narration} ${formatting}\n\n${pacing}\n\n${playInstructions(rules)}`
     : legacyInstructions;
   const input: ResponseInput = [
     { role: "developer", content: instructions },
@@ -150,6 +202,12 @@ export async function narrate(
   let rejectedEdit = false;
   let rollRequired = false;
   const rolls = [...saved];
+  if (shorter)
+    input.push({
+      role: "developer",
+      content:
+        "For this retry only, aim for at most 60 words, even for a detailed request. Keep essential facts, quantities, effects and consequences. Show why the outcome matters. Trim repetition. Follow all required rules and tools.",
+    });
   if (saved.length)
     input.push({
       role: "developer",
@@ -166,7 +224,19 @@ export async function narrate(
       { type: "function_call_output", call_id, output: JSON.stringify(roll) },
     );
   }
-  let prose = "";
+  if (partial) {
+    input.push(
+      { role: "assistant", content: partial },
+      {
+        role: "developer",
+        content:
+          "Continue the cut-off reply from its last character, including any needed space. Do not repeat it or restart the action. Finish the answer briefly, in under 150 words. Stop before any new roll or change of rules.",
+      },
+    );
+    // The client replaces its pending bubble on retry, even after a lost response.
+    emit({ type: "text", text: partial });
+  }
+  let prose = partial;
   let nextParagraph = false;
   // Tool requests and narration belong to the same player turn.
   for (let round = 0; round < 9; round++) {
@@ -174,7 +244,8 @@ export async function narrate(
     const tools: FunctionTool[] = [];
     if (rules && !rolls.length && !rules.decision && draft === null && !rejectedEdit)
       tools.push(proposeTool);
-    const review = round === 0 && rules?.mode === "d20" && rules.recover && !saved.length;
+    const review =
+      round === 0 && rules?.mode === "d20" && rules.recover && !saved.length && !partial;
     if (review) tools.push(reviewTool);
     else if (!story && !rejectedEdit) {
       if (rules && !rolls.length && !rollRequired) tools.push(editTool);
@@ -194,7 +265,7 @@ export async function narrate(
           ...(tools.length && {
             tool_choice: required
               ? ("required" as const)
-              : saved.length
+              : saved.length || partial
                 ? ("none" as const)
                 : ("auto" as const),
             ...(required && { parallel_tool_calls: false }),
@@ -217,6 +288,13 @@ export async function narrate(
           event.type === "response.failed"
         )
           usage = event.response.usage;
+        if (event.type === "response.incomplete") {
+          if (event.response.incomplete_details?.reason !== "max_output_tokens")
+            throw new Error("Interrupted");
+          if (!required && confirmedNarration(event.response, prose.slice(roundStart)))
+            throw new ReplyLimit(prose, draft);
+          throw new ReplyLimit();
+        }
         if (event.type === "response.output_text.delta" && !required) {
           const text = (nextParagraph ? "\n\n" : "") + event.delta;
           nextParagraph = false;
@@ -249,6 +327,7 @@ export async function narrate(
           // Resolve prerequisites before any dice in the same batch.
           calls.sort((a, b) => Number(a.name === "roll_dice") - Number(b.name === "roll_dice"));
           for (const call of calls) {
+            if (partial) throw new Error("Tools unavailable while continuing a reply");
             if (saved.length) throw new Error("Already rolled");
             if (rejectedEdit) {
               input.push({

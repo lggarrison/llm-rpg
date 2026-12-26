@@ -16,7 +16,7 @@ Use the button above the opening message or choose **Campaign settings → RPG r
 | Custom · DM suggests | You can introduce a rule or accept a suggestion in chat. Reply **Approve** or **✓** to adopt the suggestion and resume the action. You can decline it or propose changes instead. |
 | Custom · DM decides | The DM can invent and apply a rule immediately. You can still add your own. |
 
-Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn**, finish that reply first.
+Change the mode between completed turns. If you request something incompatible, the [DM instructions](../lib/play-rules.ts) call for a question before resolving the action. Choose **Switch** or **Keep** under the latest question to continue the original request. A chat message alone cannot change the setting. If you see **Retry turn** or **Continue reply**, finish that reply first.
 
 The DM reconciles progression across modes. Suppose you drink a potion in No rules. The wound closes in the story. When you return to Open d20, the DM should account for healing and keep the potion spent. The [simulated turn tests](../tests/turn.test.ts) verify what the model receives. The [live scenarios](../tests/live-rulesets.ts) check sample rulings, rule changes and dice across all five modes. Actual rulings can vary.
 
@@ -30,9 +30,9 @@ Campaigns from before the upgrade start in Open d20 regardless of your account d
 
 ## Choose a Dungeon Master
 
-Open **Campaign settings** with the gear in the chat header. All invited players can choose GPT-6 Luna, GPT-5.4 mini (the default), GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. See the [model list](../lib/models.ts) and [settings panel](../components/campaign-settings.tsx).
+New campaigns start with **GPT-6.2 Sol**. Open [Campaign settings](../components/campaign-settings.tsx) with the gear to choose GPT-6 Luna, GPT-5.4 mini, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. The [browser test](../tests/browser.mjs) checks the [default DM](../lib/models.ts) and choosing a different DM before play.
 
-Before the first send, the choice belongs to the draft. After that, each campaign has its own setting. A change applies to the **next new action**. The selected DM handles character creation, narration, characters, locations and rules questions.
+Before the first send, the choice belongs to the draft. After that, each campaign has its own setting. The [database default](../supabase/migrations/20261226174404_default_dm_sol.sql) leaves existing campaigns and interrupted turns alone, as the [storage test](../tests/storage.test.ts) checks. A change in settings applies to the **next new action**. The selected DM handles character creation, narration, characters, locations and rules questions.
 
 After the first reply, you can keep playing while GPT-6 Luna suggests a title from the opening exchange. If that request fails, the campaign keeps its [short title from the pitch](../lib/types.ts). A manual rename always wins. The [title tests](../tests/models.test.ts) cover the fallback and the timing.
 
@@ -41,6 +41,25 @@ After the first reply, you can keep playing while GPT-6 Luna suggests a title fr
 The [DM instructions](../lib/dungeon-master.ts) invite the player to shape a hero through conversation. The server sends the full saved conversation with each new action. That keeps small details such as a promise to an NPC available while we [measure cache reuse](ai-costs.md#measure-cache-reuse). A summary could omit a clue the player later needs.
 
 The DM interprets the active list, rules, modifiers and consequences alongside the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
+
+## How much the DM writes
+
+The [DM instructions](../lib/dungeon-master.ts) ask for about 20–50 words for a quick answer, 70–150 for a scene, 50–100 for combat or loot and 150–250 for detail on request. These are flexible targets for the whole reply across all five modes. Each model call still has a limit of 2,400 output tokens, including reasoning. The [turn tests](../tests/turn.test.ts) check the instructions and limit. Actual replies vary.
+
+The DM can take more room when a reveal needs context or a quiet moment matters. A small detail can explain a character’s choice. For example, “The guard lowers her spear. Tied around her wrist is the blue ribbon you gave her daughter on the night of the flood.”
+
+If you read an entire lighthouse manual, expect a summary you can act on right away. If you search the keeper’s desk, the DM should keep the two potions, the brass key and the warning that turning it sounds an alarm. You can ask about any detail.
+
+## Finish an interrupted reply
+
+The [game](../components/game.tsx) checks the saved turn after an interruption. Reopening the campaign costs nothing. Each choice below can start a [paid request](ai-costs.md#read-the-cost-log) with the same DM, action, rules and recorded rolls.
+
+- **Continue reply** picks up from saved narration. The [turn route](../app/api/campaigns/%5Bid%5D/route.ts) saves partial text only when the model confirms a length cutoff and the final narration matches the stream. Continuing appends to the same reply and cannot roll again or change rules. If it stops again, you can continue from the last successful save.
+- **Retry turn** asks for another answer when there is no saved narration. **Retry with a shorter reply** asks for the essentials in about 60 words or fewer for this attempt only. Both work on older interrupted turns, even when the cause is unknown.
+
+If another tab has already saved more narration, the game loads the latest text for you to read before you continue. Clicking an outdated retry or continuation button costs nothing. The [turn tests](../tests/turn.test.ts) check that the [DM](../lib/dungeon-master.ts) skips the model call in that case.
+
+Unsaved text can disappear after a disconnect. If the answer already finished, the [game](../components/game.tsx) loads it and sends the usual reply notification to screen readers. If the server is unreachable, choose **Reconnect** to check again. The [browser test](../tests/browser.mjs) checks the notification after a delayed response confirms the save.
 
 ## Recover an interrupted roll
 
