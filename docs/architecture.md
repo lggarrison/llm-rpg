@@ -32,6 +32,17 @@ Supabase row-level security limits players to their own preferences and campaign
 
 The [original policies](../supabase/migrations/20261225191823_mistlock_campaigns.sql) and [usage policy](../supabase/migrations/20261225201137_campaign_models.sql) define ownership. The [deletion guard](../supabase/migrations/20261225205757_protect_turn_usage.sql) briefly blocks removal while a turn or title is saving. The [deletion migration](../supabase/migrations/20261225203607_manage_campaigns.sql) preserves detached charges.
 
+## Journal storage
+
+The [journal migration](../supabase/migrations/20261226195000_campaign_journal.sql) keeps private tables outside the player API. The server calls a narrow database function with the signed-in player’s session and the journal credential. It checks both campaign ownership and the key. The [journal route](../app/api/campaigns/%5Bid%5D/journal/route.ts) returns only the [player view](../lib/world.ts). Private notes and library designs stay on the server. The DM uses those notes in narration, so review model behavior separately from database access.
+
+- Each book holds a clock, current scene, last processed message position and reconstruction choice. Completed assistant messages beyond that position supply work in order. Earlier campaigns start at their last completed reply. Historical scans have a separate draft and position.
+- Character, item, place and rule records use campaign-scoped IDs. Inventory points to an item and holder in the same campaign. Visits reference their source turn. Each account keeps reusable designs separately. Published passages are cached by edition and topic.
+- The [turn handler](../app/api/campaigns/%5Bid%5D/route.ts) saves the story before the browser requests a check. The [journal service](../lib/journal-service.ts) claims a short lease, releases the database lock during the AI call, and commits changes and progress together if the lease and revision still match. Edits made while behind take effect after the appropriate completed turn. New actions can continue with the conversation while the journal catches up.
+- Deletion removes campaign records and drafts. A live check briefly protects usage writes. Account templates, published references and detached charges survive campaign deletion.
+
+[Journal storage tests](../tests/journal-storage.test.ts) cover direct access, independent accounts, stale writes, upgrades, reconstruction and unique items. [Turn tests](../tests/turn.test.ts) cover the lookup and dice order.
+
 ## Verify a change
 
 The [storage tests](../tests/storage.test.ts) apply migrations in an isolated database and switch users to check privacy, retries, stale confirmations, upgrades and deletion. The [request tests](../tests/request.test.ts) cover pagination and request limits. For player-visible recovery, follow the [interrupted roll example](gameplay.md#recover-an-interrupted-roll).

@@ -24,6 +24,7 @@ import { Button } from "./ui/button";
 import { Sidebar } from "./sidebar";
 import { StoryMessage } from "./story";
 import { Crest } from "./mark";
+import { CampaignJournal } from "./journal";
 
 const replyReady = "A new reply from the Dungeon Master is ready.";
 
@@ -54,6 +55,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const [savingModel, setSavingModel] = useState<Model | null>(null);
   const [settingsError, setSettingsError] = useState("");
   const [costVersion, setCostVersion] = useState(0);
+  const [completed, setCompleted] = useState<{ game: string; turn: string } | null>(null);
   const [claiming, setClaiming] = useState(false);
   const drafts = useRef(new Map<string, { text: string; turn?: string }>());
   const [busy, setBusy] = useState<"loading" | "sending" | "leaving" | null>("loading");
@@ -180,6 +182,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
   const enter = useCallback(
     async (id: string | null, list?: Campaign[]) => {
       setDrawer(false);
+      setCompleted(null);
       setPanel(null);
       setAnnouncement("");
       setSettingsError("");
@@ -370,7 +373,10 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
         reply = { ...reply, status: "complete" };
         display();
       }
-      if (reply.status === "complete") setAnnouncement(replyReady);
+      if (reply.status === "complete") {
+        setAnnouncement(replyReady);
+        setCompleted({ game: campaignId, turn });
+      }
     } catch (e) {
       handleError(e);
       if (game && !(e instanceof RequestError && e.status === 401)) {
@@ -384,6 +390,7 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
             )
           ) {
             setProblem("");
+            setCompleted({ game, turn });
             setAnnouncement(replyReady);
           }
         } catch (refreshError) {
@@ -595,6 +602,21 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           >
             <SquarePen size={19} />
           </Button>
+          {active && (
+            <CampaignJournal
+              key={"journal-" + active}
+              game={active}
+              completed={completed?.game === active ? completed.turn : undefined}
+              pending={!!busy || pending || loadFailed}
+              costChanged={() => setCostVersion((v) => v + 1)}
+              rules={rules.settings}
+              openRules={() => setPanel("rules")}
+              showTurn={(turn) => {
+                stick.current = false;
+                document.getElementById("turn-" + turn)?.scrollIntoView({ block: "center" });
+              }}
+            />
+          )}
           <CampaignSettings
             key={draftKey}
             panel={panel}

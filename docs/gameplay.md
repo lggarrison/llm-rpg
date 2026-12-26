@@ -40,7 +40,21 @@ After the first reply, you can keep playing while GPT-6 Luna suggests a title fr
 
 The [DM instructions](../lib/dungeon-master.ts) invite the player to shape a hero through conversation. The server sends the full saved conversation with each new action. That keeps small details such as a promise to an NPC available while we [measure cache reuse](ai-costs.md#measure-cache-reuse). A summary could omit a clue the player later needs.
 
-The DM interprets the active list, rules, modifiers and consequences alongside the chat. It can miss details. There is no separate character sheet, rules engine or summary process. If the conversation exceeds the model's context limit, the saved history remains available, but the DM may be unable to continue.
+The [journal service](../lib/journal-service.ts) adds relevant facts and compatible personal templates to the DM’s context. A matching bell zombie can reappear with the same traits and fresh health in another adventure. Individual possessions, injuries and discoveries stay local. A unique sword can change hands within a campaign. Templates cannot award a second copy. The DM and the checker can still miss details. The entire chat remains in the DM request, so very long adventures can still reach the context limit.
+
+## Campaign journal
+
+In the chat header, open the [journal](../components/journal.tsx). Choose Hero, Items, People, Creatures, Places or Rules, or search your discoveries. **View source turn** returns to the exchange. Open a place to see visits in story time. A week away from your browser takes no game time. A five-hour wait can change who is on duty. A last sighting records what you saw then.
+
+Between turns, use the pencil to correct an entry. An empty item count means unknown. Zero removes a holding. The next action uses saved corrections. If another tab changed the entry, compare your draft with the latest version before saving. Use **Manage rules** to change the active rules. [Browser scenarios](../tests/browser.mjs) exercise the journal on desktop and mobile.
+
+A [separate model request](../lib/journal-check.ts) checks each completed exchange. An interrupted reply waits for completion. If **Journal catching up** appears, you can continue. The game retries during play or you can select **Retry check**. Reopening alone never starts a model request. [Inventory tests](../tests/world.test.ts) cover a late update after a correction.
+
+For older adventures, **Build from past turns** checks each earlier exchange in order, with [a charge for each request](ai-costs.md#read-the-cost-log). Pause between turns and resume from the last successful check. Review the draft before saving. Newer records take precedence. **Build as I play** skips the scan permanently for this campaign. Existing chat stays available either way.
+
+### Looking up rules
+
+In Open d20 the DM can [look up a topic](../lib/srd.ts) in the campaign’s SRD 5.2.1 PDF. A matching passage gives the DM a page to consult. A match alone cannot guarantee a correct interpretation. After 90 days the next lookup attempts a fresh check. If the source is unavailable, keep the earlier passage or make a temporary ruling for this game. A house rule takes precedence over published defaults. [Reference tests](../tests/journal-rules.test.ts) cover outages, different rules and cost estimates.
 
 ## How much the DM writes
 

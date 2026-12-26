@@ -16,7 +16,8 @@ On a keyboard, Enter sends and Shift+Enter adds a line break. On a touch screen,
 Open [Campaign settings](../components/campaign-settings.tsx) from the gear to choose the DM or check spending. Under **RPG ruleset**, use **This campaign** for the current adventure and **Account default** for new ones. You can [edit or copy rules](gameplay.md#edit-and-reuse-rules) between turns. The **…** menu beside a campaign in the sidebar lets you rename or delete it.
 
 - **Rename** accepts a single line of up to 96 characters. Your name takes precedence even if the automatic title arrives later.
-- **Delete** asks for confirmation. It permanently removes that campaign's conversation, rules and dice. If a turn or title is still saving, try again shortly. Deleting the active campaign opens a fresh draft. [Export your cost log](ai-costs.md#read-the-cost-log) first if you need a copy.
+- Open **Journal** in a saved campaign to [review discoveries, correct a quantity or build from past turns](gameplay.md#campaign-journal). Reading and editing are free. Scanning past turns uses paid calls.
+- **Delete** asks for confirmation. It permanently removes that campaign's conversation, journal, rules and dice. Reusable designs in the account library stay available. If a turn, journal check or title is still saving, try again shortly. Deleting the active campaign opens a fresh draft. [Export your cost log](ai-costs.md#read-the-cost-log) first if you need a copy.
 
 ## How it works
 

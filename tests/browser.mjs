@@ -42,6 +42,48 @@ try {
   const nextPart = " a ship";
   const lastPart = " is approaching.";
   let continuationAttempts = 0;
+  const journal = {
+    world: {
+      clock: 42900,
+      scene: "gate",
+      visits: [],
+      entries: [
+        {
+          kind: "hero",
+          id: "hero",
+          name: "Finch",
+          detail: "Keeper of the wall",
+          stats: "HP 8/12",
+          source: "turn",
+        },
+        {
+          kind: "item",
+          id: "potion",
+          name: "Healing potion",
+          detail: "Clear red glass",
+          stats: "",
+          holdings: { hero: 2 },
+          source: "turn",
+        },
+        {
+          kind: "place",
+          id: "gate",
+          name: "Sea gate",
+          detail: "Broken lock",
+          stats: "",
+          source: "turn",
+        },
+      ],
+    },
+    latest: 2,
+    checkpoint: 2,
+    revision: 0,
+    behind: false,
+    choice: "live",
+    edition: "5.2.1",
+    draft: null,
+  };
+  let journalChecks = 0;
   await page.route("**/api/**", async (route) => {
     const req = route.request(),
       data = req.postDataJSON();
@@ -57,6 +99,18 @@ try {
       if (preferenceFailed) return route.fulfill({ status: 503, json: { error: "Offline" } });
       if (data) preference = data.default_ruleset;
       return route.fulfill({ json: preference });
+    }
+    if (path.endsWith("/journal")) {
+      if (data?.action === "sync") journalChecks++;
+      if (data?.action === "edit") {
+        assert.equal(data.revision, journal.revision);
+        Object.assign(
+          journal.world.entries.find((e) => e.id === data.id),
+          data.fields,
+        );
+        journal.revision++;
+      }
+      return route.fulfill({ json: journal });
     }
     if (path.endsWith("/rules")) {
       const current = games.find((c) => c.id === path.split("/").at(-2));
@@ -422,6 +476,17 @@ try {
   assert.equal(games[0].custom_rules, firstRule);
   assert.equal(preference, "d20");
   await snap("conversation");
+  await button("Campaign journal").click();
+  await page.getByText("Inventory · Healing potion × 2").waitFor();
+  await button("Items").click();
+  await button("Edit Healing potion").click();
+  await page.getByRole("spinbutton", { name: "Finch" }).fill("3");
+  await button("Save changes").click();
+  await page.getByText("Finch × 3").waitFor();
+  await snap("journal");
+  await button("Close journal").click();
+  assert.equal(journalChecks, 1);
+  assert.equal(calls, 1);
   assert.equal(costReads, 0);
   await settings.click();
   await total.getByText("$0.0023", { exact: true }).waitFor();
@@ -522,6 +587,12 @@ try {
     .nth(1)
     .waitFor();
   await snap("mobile-thread");
+  await button("Campaign journal").click();
+  await page.getByText("Inventory · Healing potion × 3").waitFor();
+  await page.getByRole("searchbox", { name: "Search journal" }).fill("broken lock");
+  await page.getByRole("heading", { name: "Sea gate" }).waitFor();
+  await snap("journal-mobile");
+  await button("Close journal").click();
   // Slow the next simulated response so the reader can scroll back during a turn.
   await page.evaluate(() => {
     const request = window.fetch;

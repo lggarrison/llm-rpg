@@ -6,7 +6,7 @@ A private solo RPG in a single Next.js application. Choose Open d20, pure storyt
 
 1. Use Node 26 and run `npm ci`. If you use fnm on Windows, run `fnm use 26` in the repo.
 2. Copy `.env.example` to `.env.local` and set the Supabase URL, publishable key and OpenAI key. Keep them on the server.
-3. Apply outstanding SQL files in [supabase/migrations](supabase/migrations/) once in filename order. Before deploying this version to an existing project, check that [campaign rules](supabase/migrations/20261226024742_campaign_rules.sql) has been applied. It adds a private account preference, campaign rules and turn snapshots. Existing campaigns adopt Open d20. [House rule recovery](docs/gameplay.md#edit-and-reuse-rules) happens during play.
+3. Apply outstanding SQL files in [supabase/migrations](supabase/migrations/) once in filename order. Apply the [journal migration](supabase/migrations/20261226195000_campaign_journal.sql) before the application update. It creates a private server credential. In the project’s private SQL editor run `select key from mistlock.server_key` and put the result in `MISTLOCK_JOURNAL_KEY` on the server. Keep it out of browser settings, source control and logs. Each database has its own key. Without it the story can continue from the transcript, but journal requests will fail. See [storage and permissions](docs/architecture.md#journal-storage).
 4. In Supabase Auth, disable public signup, anonymous users and other login providers. Add approved, verified accounts manually. Enable email login with a numeric code in the [email template](https://supabase.com/docs/guides/auth/auth-email-passwordless#with-otp) using `{{ .Token }}`. Use [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for anyone outside the Supabase project team.
 5. Run `npm run dev` and open [Mistlock](http://127.0.0.1:3000). Sign in with an invited email address and [start your first campaign](docs/README.md).
 
@@ -25,6 +25,7 @@ The [branch ruleset](https://github.com/lggarrison/llm-rpg/rules/30525309) requi
 - `npm test` runs the Postgres ownership and retry checks in an isolated database plus streaming and dice tests.
 - `npm run typecheck` and `npm run build` check the Next.js app.
 - For a local browser test install Chromium with `npx playwright install chromium` or set `CHROMIUM_PATH`. Run `npm run start -- --hostname 127.0.0.1 --port 3219` after a build, then `npm run test:browser` in another shell. Browser API responses are simulated. Screenshots go to `.test-output`.
+- `npm run test:journal` runs [four fictional journal checks](tests/live-journal.ts) with GPT-6 Luna. It incurs API charges, prints latency, cost and counts, and leaves the hosted database alone. For a preview, introduce two healing potions, give one to the keeper, open the journal and reload. Check the counts, correct an entry and ask the DM about it.
 - `npm run test:live` sends a short fictional scene to OpenAI using the local key and incurs API usage. It tests the [default DM](lib/models.ts) or `TEST_MODEL`, the Luna title and a recovered roll. Use `npm run test:live -- --compare` to stream one dice turn with each DM and inspect cache usage.
 - `npm run test:live -- --rulesets` runs [paid scenarios for all five modes](tests/live-rulesets.ts) with the default DM or `TEST_MODEL`. To repeat selected scenarios, append any of `d20`, `story`, `player`, `suggest` or `dm`. Check the printed replies alongside the rules and rolls. All live tests keep fictional campaigns in memory and leave the hosted usage table alone.
 
@@ -36,4 +37,4 @@ Try the same pitch in each [ruleset](docs/gameplay.md#choose-a-ruleset). Check a
 
 Use the Next.js preset on Vercel with Node 26. Keep `engines.node` in [package.json](package.json) on the same major version as [`.node-version`](.node-version). Vercel uses the package range to select the runtime, so an open-ended range can move deployments ahead of CI.
 
-Set the same environment variables in the target environment before deploying. Never upload `.env.local`. Verify the sign-in code, campaign privacy, dice, streaming and reload on the hosted site.
+Set the same environment variables in the target environment before deploying. Use the journal credential for that environment’s own migrated database. The server needs access to the official versioned SRD PDF for uncached Open d20 lookups. Never upload `.env.local`. Verify the sign-in code, campaign privacy, dice, streaming and reload on the hosted site.

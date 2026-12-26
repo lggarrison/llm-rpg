@@ -13,7 +13,7 @@ The shared $25 playtest budget is a reference. Mistlock does not enforce a spend
 The [cost route](../app/api/campaigns/%5Bid%5D/cost/route.ts) looks at the last ten completed turns in the current campaign. The [estimator](../lib/costs.ts) answers two questions.
 
 1. **How fast are you playing?** Measure the gaps between original player submissions. Ignore invalid or nonpositive gaps and breaks of ten minutes or more. Divide the number of usable gaps by the hours they span. The display rounds the pace, but the calculation uses the full value.
-2. **What does a turn cost?** Apply each model's rates to the same recorded token counts and cache activity. Group all DM requests for a turn, including retries and dice follow-ups. Skip a turn for pricing if any DM charge or token count is unknown. The title affects the campaign total only.
+2. **What does a turn cost?** Apply each model's rates to the same recorded token counts and cache activity. Group all DM requests for a turn, including retries and dice follow-ups. Skip a turn for pricing if any DM charge or token count is unknown. [Routine journal checks](../lib/costs.ts) add their recorded price to every DM option. Missing charges exclude the affected turn. The title and one-time reconstruction affect the campaign total only. [Cost tests](../tests/journal-rules.test.ts) compare estimates across DMs.
 
 Multiply the average DM cost per priced turn by the measured pace. Until there are two usable gaps, the picker shows cost per turn. With no usable sample it shows an example based on 5,000 uncached input tokens and 250 output tokens.
 
@@ -21,7 +21,7 @@ Multiply the average DM cost per priced turn by the measured pace. Until there a
 
 ## Read the cost log
 
-Expand **Cost log** for the five latest requests or choose **Download full CSV** for the campaign’s complete spending log. The export contains usage counts, IDs and estimates without the story text. Neither action calls OpenAI. Group the CSV by `turn_id` to see how many requests an action took. Filter `task` to `dm` to exclude the title.
+Expand **Cost log** for the five latest requests or choose **Download full CSV** for the campaign’s complete spending log. The export contains usage counts, IDs and estimates without the story text. Neither action calls OpenAI. Group the CSV by `turn_id` to see how many requests an action took. Filter `task` by `dm`, `title`, `journal` or `reconstruction`. Each completed exchange triggers a separate GPT-6 Luna journal check during play. Retries and reconstruction can add paid calls. Generating reusable designs is part of that check. A rule lookup can cause another DM round.
 
 The server [reserves an entry](../lib/usage-log.ts) before each model call. If it cannot reserve one, it skips the call. Missing usage or a failed update leaves a blank price. A later successful retry does not erase that gap. The [campaign total](../supabase/migrations/20261225202045_campaign_cost.sql) and CSV running total include known costs only. Earlier turns with no usage records cannot be reconstructed.
 
