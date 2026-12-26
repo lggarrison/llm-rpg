@@ -23,6 +23,7 @@ try {
   let preference = "d20";
   let preferenceFailed = false;
   let missingSource = false;
+  let loseCreation = true;
   let lostFirstRuleSave = false;
   let failSave = false;
   let costUpdated = false;
@@ -76,7 +77,10 @@ try {
       const game = { ...data, updated_at: new Date().toISOString() };
       games.unshift(game);
       logs.set(game.id, []);
-      if (!calls) return route.fulfill({ status: 503, json: { error: "Lost creation response." } });
+      if (loseCreation) {
+        loseCreation = false;
+        return route.fulfill({ status: 503, json: { error: "Lost creation response." } });
+      }
       return route.fulfill({ json: game });
     }
     if (path.endsWith("/cost")) {
@@ -681,6 +685,41 @@ try {
   await button("Send message").click();
   await page.getByText("You dodge.", { exact: true }).waitFor();
   await page.locator("details.rolls summary").getByText("1d20 · 19", { exact: true }).waitFor();
+
+  // Reconnect refreshes the library and reveals a creation whose response was lost.
+  await page.setViewportSize({ width: 1360, height: 820 });
+  await button("New campaign").click();
+  await draftMode.waitFor();
+  loseCreation = true;
+  await editor.fill("The Silent Bridge");
+  await button("Send message").click();
+  await page.getByText("Lost creation response.", { exact: true }).waitFor();
+  const bridge = games[0];
+  await page.route("**/api/campaigns/" + currentGame, (route) => route.abort(), { times: 1 });
+  await button("The Singing Crow").click();
+  await button("Reconnect").click();
+  await button(bridge.title).click();
+  await page.getByRole("heading", { name: bridge.title }).waitFor();
+  await button("New campaign").click();
+  await draftMode.click();
+  await selectMode("Open d20");
+  await button("Close settings").click();
+  await editor.fill("The Copper Spire");
+  await button("Send message").click();
+  await page.getByText(/she mouths/).waitFor();
+  assert.notEqual(games[0].id, bridge.id);
+  assert.equal(games[0].ruleset, "d20");
+  assert.equal(bridge.ruleset, "suggest");
+  assert.equal(logs.get(bridge.id).length, 0);
+  for (const title of [bridge.title, "The Copper Spire"]) {
+    await optionsFor(title).click();
+    await button("Delete").click();
+    await button("Delete campaign").click();
+    await optionsFor(title).waitFor({ state: "hidden" });
+  }
+  await button("The Singing Crow").click();
+  await page.getByText("You dodge.", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.reload();
   await button("Open campaigns").click();
   await optionsFor("The Singing Crow").click();

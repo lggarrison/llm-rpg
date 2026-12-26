@@ -189,6 +189,11 @@ export default function Game({ email, onExit }: { email: string; onExit: () => v
           ? await Promise.all([api<Message[]>("campaigns/" + current), loadRules(current)])
           : [[], null];
         if (settings) rules.setSaved(settings);
+        // Opening the saved campaign ends its creation retry. Keep any unsent draft separate.
+        if (current && current === newCampaign.current) {
+          newCampaign.current = null;
+          setCreationConflict(null);
+        }
         setActive(current);
         history.replaceState(null, "", current ? "#" + current : location.pathname);
         setLog(messages);
